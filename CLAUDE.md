@@ -1,22 +1,20 @@
-# MTS 项目指引
+# Agent Harness 项目指引
 
-## 文档同步规则
+本项目已于 `archive/go-mts-v3`（`66fbb1db2e9be9b1e4265dd8cfbd988c4788a21b`）归档原 Go 版 Mantis Forge v3，主分支现为全新的 **TypeScript 无 UI 嵌入式 Agent Harness（M0–M2）**。
 
-每次完成代码变更并合并到 `main` 后，**必须**将 VitePress 文档站点工作树同步到最新：
+> 原 `mts-gitbook-docs` VitePress 文档站自动同步规则已随 Go 版归档停用。
 
-```bash
-cd /Users/carver/workspace/mindcarver/mts-gitbook-docs && git pull --ff-only origin main
-```
+## 权威来源
 
-这确保文档站点（`docs/` 目录）始终与最新代码处于同一版本。
+- 产品基线：`.scd/product/prd.md`（v1，`approved`）
+- 领域模型与 S0 不变量：`.scd/domain.md`（v1，`ready`）
+- 顶层架构与单向依赖规则：`.scd/architecture.md`（v1，`ready`）
+- 跨边界机器可读契约：`contracts/*.schema.json` 与 `contracts/examples/`
+- GitHub 跟踪器：Initiative `#55`（Delivery Issues `#56`–`#63`）
 
-当代码变更涉及以下内容时，应在同一 PR 中更新对应文档：
-- 新增或移除模块 → 更新 `docs/guide/architecture.md`（依赖图、分层职责表）
-- 公共 API 变更 → 更新 `docs/modules/` 下对应模块文档
-- 新增示例或工具 → 更新 `docs/examples/` 或 `docs/guide/` 相关页面
-- 架构决策变更 → 更新 `docs/guide/architecture.md` ADR 摘要表
+## 工程约束
 
-VitePress 构建命令（在 gitbook 工作树中执行）：
-- `npm run docs:dev` — 本地预览
-- `npm run docs:build` — 构建产物
-- `npm run docs:preview` — 预览构建产物
+- 运行时与工具链：Node.js `>=22`（ESM-only）、TypeScript strict、`pnpm` workspace、`vitest`、`changesets`。
+- 临时占位 scope：`@agent-harness/*`，全部 `private: true`，暂不发布 npm。
+- 边界门禁：后续代码须保持 `.scd/architecture.md` §2 单向依赖（由 `dependency-cruiser` 与 `@microsoft/api-extractor` 强制校验）。
+- 外部依赖（`ai`、`@standard-schema/spec`、`memfs`）只允许出现在对应隔离包中，不得穿透 `contracts` / `plugin-sdk` / `harness-core`。
