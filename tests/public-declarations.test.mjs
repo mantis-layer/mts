@@ -1,0 +1,224 @@
+// 声明门禁反例套件（Issue #56 返修 · 独立供应商类型禁止规则）。
+//
+// 目标：证明 `scripts/check-public-types.mjs` 不依赖 API Extractor 基线也能拒绝
+// 公开面泄露供应商模型类型 —— 独验实测「公开 ai.LanguageModel 可发射至 .d.ts，
+// 把基线更新到包含它之后 api-extract 仍退出 0」，本套件固定该漏点的回归。
+//
+// 红：无独立规则时（脚本缺失或放行 ai/@ai-sdk/*），违规 fixture 退出 0，漏过为红。
+// 绿：违规公开面退出 1 并点名说明符；合法纯类型协议（contracts 的
+//     StandardSchemaV1 再导出）与 workspace-local 的 memfs 占位退出 0。
+//
+// fixture 在系统临时目录中构建（运行时可用 MTS56_TEMP_ROOT 覆盖），只含
+// `packages/<pkg>/etc/<pkg>.api.md` 基线形态 —— 即「基线已被更新到接受泄露」
+// 之后的状态，脚本必须仍然拒绝。
+
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterAll, describe, expect, it } from 'vitest'
+
+const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)))
+const gateScript = join(repoRoot, 'scripts', 'check-public-types.mjs')
+
+const baseTemp = process.env.MTS56_TEMP_ROOT ?? tmpdir()
+const fixtureRoot = mkdtempSync(join(baseTemp, 'api-gate-'))
+
+function writeFixture(name, files) {
+  const root = join(fixtureRoot, name)
+  for (const [relPath, content] of Object.entries(files)) {
+    const abs = join(root, relPath)
+    mkdirSync(dirname(abs), { recursive: true })
+    writeFileSync(abs, content)
+  }
+  return root
+}
+
+function runGate(rootDir) {
+  return spawnSync(process.execPath, [gateScript, rootDir], {
+    encoding: 'utf8',
+    timeout: 120000,
+  })
+}
+
+/** 模拟「违规类型已发射进 .d.ts 且基线已更新接受」之后的基线形态。 */
+const AI_LEAK_REPORT = [
+  '## API Report File for "@agent-harness/adapter-ai-sdk"',
+  '',
+  '```ts',
+  '',
+  "import type { LanguageModel } from 'ai';",
+  '',
+  '// @public',
+  'export declare const leakModel: LanguageModel;',
+  '',
+  '```',
+  '',
+].join('\n')
+
+afterAll(() => {
+  rmSync(fixtureRoot, { recursive: true, force: true })
+})
+
+describe('T-API-gate：声明门禁独立于基线拒绝供应商类型', () => {
+  it('脚本存在', () => {
+    expect(gateScript.endsWith('check-public-types.mjs')).toBe(true)
+  })
+
+  it(
+    '反例：公开 ai.LanguageModel（即使基线已更新接受）退出 1 并点名 ai',
+    { timeout: 120000 },
+    () => {
+      const root = writeFixture('vendor-leak', {
+        'packages/adapter-ai-sdk/etc/adapter-ai-sdk.api.md': AI_LEAK_REPORT,
+      })
+      const run = runGate(root)
+      expect(run.status).toBe(1)
+      expect(run.stdout + run.stderr).toContain('ai')
+      expect(run.stdout + run.stderr).toContain('adapter-ai-sdk')
+    },
+  )
+
+  it(
+    '反例：@ai-sdk/* 子包类型同样被拒',
+    { timeout: 120000 },
+    () => {
+      const root = writeFixture('vendor-leak-scope', {
+        'packages/sdk/etc/sdk.api.md': [
+          '## API Report File for "@agent-harness/sdk"',
+          '',
+          '```ts',
+          '',
+          "import type { Provider } from '@ai-sdk/provider';",
+          '',
+          '// @public',
+          'export declare const p: Provider;',
+          '',
+          '```',
+          '',
+        ].join('\n'),
+      })
+      const run = runGate(root)
+      expect(run.status).toBe(1)
+      expect(run.stdout + run.stderr).toContain('@ai-sdk/provider')
+    },
+  )
+
+  it(
+    '反例：memfs 类型出现在 workspace-local 之外的公开面被拒',
+    { timeout: 120000 },
+    () => {
+      const root = writeFixture('memfs-leak', {
+        'packages/sdk/etc/sdk.api.md': [
+          '## API Report File for "@agent-harness/sdk"',
+          '',
+          '```ts',
+          '',
+          "import type { Volume } from 'memfs';",
+          '',
+          '// @public',
+          'export declare const v: Volume;',
+          '',
+          '```',
+          '',
+        ].join('\n'),
+      })
+      const run = runGate(root)
+      expect(run.status).toBe(1)
+      expect(run.stdout + run.stderr).toContain('memfs')
+    },
+  )
+
+  it(
+    '反例：@standard-schema/spec 纯类型协议穿透到 contracts 之外被拒',
+    { timeout: 120000 },
+    () => {
+      const root = writeFixture('protocol-leak', {
+        'packages/plugin-sdk/etc/plugin-sdk.api.md': [
+          '## API Report File for "@agent-harness/plugin-sdk"',
+          '',
+          '```ts',
+          '',
+          "import type { StandardSchemaV1 } from '@standard-schema/spec';",
+          '',
+          '// @public',
+          'export type { StandardSchemaV1 }',
+          '',
+          '```',
+          '',
+        ].join('\n'),
+      })
+      const run = runGate(root)
+      expect(run.status).toBe(1)
+      expect(run.stdout + run.stderr).toContain('@standard-schema/spec')
+    },
+  )
+
+  it(
+    '合法对照：contracts 再导出 StandardSchemaV1 + workspace-local 的 memfs 占位 + 内部类型，退出 0',
+    { timeout: 120000 },
+    () => {
+      const root = writeFixture('legal', {
+        'packages/contracts/etc/contracts.api.md': [
+          '## API Report File for "@agent-harness/contracts"',
+          '',
+          '```ts',
+          '',
+          "import type { StandardSchemaV1 } from '@standard-schema/spec';",
+          '',
+          '// @public',
+          'export const CONTRACTS_SCHEMA_VERSION: "0.1.0";',
+          '',
+          'export { StandardSchemaV1 }',
+          '',
+          '```',
+          '',
+        ].join('\n'),
+        'packages/workspace-local/etc/workspace-local.api.md': [
+          '## API Report File for "@agent-harness/workspace-local"',
+          '',
+          '```ts',
+          '',
+          "import { Volume } from 'memfs';",
+          '',
+          '// @public',
+          'export declare const createMemFsVolume: () => Volume;',
+          '',
+          '```',
+          '',
+        ].join('\n'),
+        'packages/sdk/etc/sdk.api.md': [
+          '## API Report File for "@agent-harness/sdk"',
+          '',
+          '```ts',
+          '',
+          "import type { HarnessId } from '@agent-harness/contracts';",
+          '',
+          '// @public',
+          'export declare const h: HarnessId;',
+          '',
+          '```',
+          '',
+        ].join('\n'),
+      })
+      const run = runGate(root)
+      expect(run.status).toBe(0)
+      expect(run.stdout).toContain('零供应商类型泄露')
+    },
+  )
+
+  it(
+    'dist/*.d.ts 形态同样被扫描（typecheck 发射的声明）',
+    { timeout: 120000 },
+    () => {
+      const root = writeFixture('dist-leak', {
+        'packages/adapter-ai-sdk/dist/index.d.ts':
+          "import type { LanguageModel } from 'ai';\nexport declare const leakModel: LanguageModel;\n",
+      })
+      const run = runGate(root)
+      expect(run.status).toBe(1)
+      expect(run.stdout + run.stderr).toContain('index.d.ts')
+    },
+  )
+})

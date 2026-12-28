@@ -1,2 +1,15 @@
 packages:
   - packages/*
+
+# Node >=22.0.0 下限兼容（A2，architecture §1）：三个工具链传递依赖在新版里
+# 抬高了 engines 下限（vite 8 与 commander 15 要求 >=22.12、watskeburt 6 要求
+# >=22.13），在 `.npmrc engine-strict=true` 下会把 22.0.0 的冻结安装挡成
+# ERR_PNPM_UNSUPPORTED_ENGINE。这里钉住仍支持 22.0.0 的最后一个主版本：
+# - vite 6.4.6（vitest 4.1.12 声明 ^6||^7||^8，取 6 线）
+# - commander 14.0.3（dependency-cruiser 18.9.1 声明 15.1.0，CLI 解析 API 兼容）
+# - watskeburt 4.2.3（dependency-cruiser 18.9.1 声明 6.0.0，仅用于 --cache 文件日期）
+# 每次升级工具链须复跑 Node 22.0.0 冻结安装自测（见 docs/dependency-locks.md）。
+overrides:
+  vite: 6.4.6
+  commander: 14.0.3
+  watskeburt: 4.2.3

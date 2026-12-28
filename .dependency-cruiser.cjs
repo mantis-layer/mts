@@ -4,6 +4,13 @@
  * 六条边界规则展开为 9 条 error 规则（反例套件 `tests/a3-forbidden-edges.test.mjs`
  * 逐条验证检出能力；先红后绿 ATDD，无规则时违规漏过为红）。
  *
+ * 另有 4 条补充规则堵独验（PR #64 首验）观察到的漏边：
+ * - a3-2b / a3-3b：plugin-sdk、presets 的生产面零外部 npm 依赖（§2.2/§2.3
+ *   "仅依赖"约束原先只匹配 `packages/` 内部路径，外部包经 node_modules 漏过）。
+ * - a3-7：core `fs` 只允许 workspace-local 依赖（§2.6 本地受控 FS 唯一归属；
+ *   `node:fs` 被扫描器解析为 core `fs`，须按 dependencyTypes+裸名双匹配）。
+ * - a3-8：全树零循环（§2 DAG 单向；同包内双文件互引也会被 `circular` 捕获）。
+ *
  * 校准说明（dependency-cruiser 18.9.1 实测）：规则的 to.path 匹配依赖的 resolved
  * 路径 —— 工作区依赖解析为 `packages/<pkg>/...`；外部 npm 依赖为
  * `node_modules/.pnpm/<pkg>@<ver>/...`；未解析依赖为裸名。因此外部包模式统一写成
@@ -17,6 +24,8 @@ const VALIDATION_IMPL =
   '(^|node_modules/)(zod|ajv|valibot|arktype|yup|superstruct|io-ts|effect)(/|$)'
 /** 内存 FS（仅 workspace-local 可依赖，§2.6）。 */
 const MEMFS = '(^|node_modules/)(memfs)(/|$)'
+/** 生产面文件（排除测试文件）：包边界约束管生产品的依赖面，测试工具链（vitest）不算运行时依赖。 */
+const PRODUCTION_SRC = '(?!.*\\.test\\.[cm]?[jt]sx?$)'
 
 module.exports = {
   forbidden: [
@@ -59,6 +68,15 @@ module.exports = {
       },
     },
     {
+      name: 'a3-2b-plugin-sdk-no-external',
+      severity: 'error',
+      comment:
+        '§2.2 plugin-sdk 生产面零外部 npm 依赖（to.path 原只匹配 packages/ 内部路径，' +
+        '外部包（如 dependency-cruiser）经 node_modules 漏过；测试文件的 vitest 工具链豁免）',
+      from: { path: '^packages/plugin-sdk/' + PRODUCTION_SRC },
+      to: { path: 'node_modules/' },
+    },
+    {
       name: 'a3-3-presets-only-plugin-sdk',
       severity: 'error',
       comment: '§2.3 presets 仅依赖 plugin-sdk，零 harness-core 私有依赖',
@@ -67,6 +85,14 @@ module.exports = {
         path: '^packages/(?!plugin-sdk(/|$))',
         pathNot: '^packages/presets(/|$)',
       },
+    },
+    {
+      name: 'a3-3b-presets-no-external',
+      severity: 'error',
+      comment:
+        '§2.3 presets 生产面零外部 npm 依赖（与 a3-2b 同因：外部包经 node_modules 漏过）',
+      from: { path: '^packages/presets/' + PRODUCTION_SRC },
+      to: { path: 'node_modules/' },
     },
     {
       name: 'a3-4-core-no-adapter-ws-presets',
@@ -88,6 +114,23 @@ module.exports = {
       comment: '§2.6 workspace-local 是唯一允许依赖 memfs 的包',
       from: { path: '^(?!packages/workspace-local(/|$))' },
       to: { path: MEMFS },
+    },
+    {
+      name: 'a3-7-only-ws-core-fs',
+      severity: 'error',
+      comment:
+        '§2.6 core fs（含 node:fs / fs/promises）仅 workspace-local 可依赖 —— ' +
+        '工作区外 FS 边（扫描器把 node:fs 解析为 core 裸名 fs）',
+      from: { path: '^(?!packages/workspace-local(/|$))' },
+      to: { dependencyTypes: ['core'], path: '^(node:)?fs(/|$)' },
+    },
+    {
+      name: 'a3-8-no-circular',
+      severity: 'error',
+      comment:
+        '§2 单向依赖 DAG 零循环 —— 含同包内文件级实环（双文件互引的两条边均为 circular）',
+      from: {},
+      to: { circular: true },
     },
   ],
   options: {

@@ -1,7 +1,9 @@
 // A3 依赖门禁反例套件（P0 · 先红后绿 ATDD）。
 //
 // 目标：证明 `.dependency-cruiser.cjs` 真实检出 `.scd/architecture.md` §2 六条
-// 强制边界的每条禁边，而不是"规则写了但检不出"的纸面门禁。
+// 强制边界的每条禁边（a3-1a…a3-6），外加独验（PR #64 首验）观察到的四个漏边
+// （a3-2b/a3-3b 外部 npm 依赖、a3-7 工作区外 core fs、a3-8 包内/跨包循环），
+// 而不是"规则写了但检不出"的纸面门禁。
 //
 // 红：无规则文件时（或规则漏检时）本套件在目标断言上精准失败 —— depcruise
 //     正常运行（非环境错误）却报出 0 违规、退出码 0，违规漏过。
@@ -63,6 +65,15 @@ function buildCleanFixture(rootDir) {
     'packages/plugin-sdk/src/index.ts':
       "import { CONTRACTS_SCHEMA_VERSION } from '../../contracts/src/index.ts'\n" +
       'export const PLUGIN_SDK_CONTRACT_VERSION = CONTRACTS_SCHEMA_VERSION\n',
+    // 合法对照（a3-2b/a3-3b）：测试文件的 vitest 工具链导入不算生产面外部依赖。
+    'packages/plugin-sdk/src/index.test.ts':
+      "import { expect, it } from 'vitest'\n" +
+      "import { PLUGIN_SDK_CONTRACT_VERSION } from './index.js'\n" +
+      'it("legal", () => expect(PLUGIN_SDK_CONTRACT_VERSION).toBeTruthy())\n',
+    // 合法对照（a3-7）：workspace-local 是唯一可依赖 core fs 的包。
+    'packages/workspace-local/src/index.ts':
+      "import { readFileSync } from 'node:fs'\n" +
+      'export const WS_CAN_TOUCH_FS = typeof readFileSync\n',
   })
 }
 
@@ -166,6 +177,55 @@ function buildViolations() {
     external: { 'node_modules/memfs': 'packages/workspace-local/node_modules/memfs' },
   })
 
+  // §2.2 plugin-sdk 生产面零外部 npm 依赖（独验漏边：plugin-sdk → dependency-cruiser）
+  cases.push({
+    id: 'edge7-plugin-sdk-external',
+    rule: 'a3-2b-plugin-sdk-no-external',
+    files: {
+      'packages/plugin-sdk/src/leak-external.ts':
+        "import { cruise } from 'dependency-cruiser'\n" +
+        'export const LEAK_EXTERNAL = typeof cruise\n',
+      'packages/contracts/src/index.ts': 'export const CONTRACTS_SCHEMA_VERSION = "0.1.0"\n',
+    },
+    external: { 'node_modules/dependency-cruiser': 'node_modules/dependency-cruiser' },
+  })
+
+  // §2.3 presets 生产面零外部 npm 依赖（独验漏边：presets → dependency-cruiser）
+  cases.push({
+    id: 'edge8-presets-external',
+    rule: 'a3-3b-presets-no-external',
+    files: {
+      'packages/presets/src/leak-external.ts':
+        "import { cruise } from 'dependency-cruiser'\n" +
+        'export const LEAK_EXTERNAL = typeof cruise\n',
+      'packages/plugin-sdk/src/index.ts': 'export const PLUGIN_SDK_CONTRACT_VERSION = "x"\n',
+    },
+    external: { 'node_modules/dependency-cruiser': 'node_modules/dependency-cruiser' },
+  })
+
+  // §2.6 core fs 仅 workspace-local 可依赖（独验漏边：sdk → node:fs 解析为 core fs）
+  cases.push({
+    id: 'edge9-sdk-core-fs',
+    rule: 'a3-7-only-ws-core-fs',
+    files: {
+      'packages/sdk/src/leak-fs.ts':
+        "import { readFileSync } from 'node:fs'\n" +
+        'export const LEAK_FS = typeof readFileSync\n',
+    },
+  })
+
+  // §2 单向 DAG 零循环（独验漏边：sdk 内双文件实环，两边 circular=true 却无违规）
+  cases.push({
+    id: 'edge10-sdk-internal-cycle',
+    rule: 'a3-8-no-circular',
+    files: {
+      'packages/sdk/src/leak-cycle-a.ts':
+        "import { B_SIDE } from './leak-cycle-b.ts'\nexport const A_SIDE = () => B_SIDE\n",
+      'packages/sdk/src/leak-cycle-b.ts':
+        "import { A_SIDE } from './leak-cycle-a.ts'\nexport const B_SIDE = () => A_SIDE\n",
+    },
+  })
+
   return cases.map((c) => {
     const rootDir = join(fixtureRoot, c.id)
     writeTree(rootDir, c.files)
@@ -227,7 +287,7 @@ afterAll(() => {
   rmSync(fixtureRoot, { recursive: true, force: true })
 })
 
-describe('T-A3-rules：门禁规则文件覆盖 §2 六条禁边（9 条 error 规则）', () => {
+describe('T-A3-rules：门禁规则文件覆盖 §2 六条禁边 + 4 条补充漏边（13 条 error 规则）', () => {
   it('规则文件存在且包含全部规则名', () => {
     expect(existsSync(rulesConfig)).toBe(true)
     const text = readFileSync(rulesConfig, 'utf8')
@@ -237,17 +297,21 @@ describe('T-A3-rules：门禁规则文件覆盖 §2 六条禁边（9 条 error �
       'a3-1c-contracts-model-sdk',
       'a3-1d-contracts-validation-impl',
       'a3-2-plugin-sdk-only-contracts',
+      'a3-2b-plugin-sdk-no-external',
       'a3-3-presets-only-plugin-sdk',
+      'a3-3b-presets-no-external',
       'a3-4-core-no-adapter-ws-presets',
       'a3-5-only-adapter-imports-ai',
       'a3-6-only-ws-imports-memfs',
+      'a3-7-only-ws-core-fs',
+      'a3-8-no-circular',
     ]) {
       expect(text).toContain(expected)
     }
   })
 })
 
-describe('T-A3-counter：六禁边逐条反例必须报违规', () => {
+describe('T-A3-counter：六禁边与补充漏边逐条反例必须报违规', () => {
   for (const fixture of violationFixtures) {
     it(
       `反例 ${fixture.id} 被 ${fixture.rule} 检出（JSON 结构化违规 + err 退出码非 0）`,
