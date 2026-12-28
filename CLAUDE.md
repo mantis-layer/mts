@@ -18,3 +18,13 @@
 - 临时占位 scope：`@agent-harness/*`，全部 `private: true`，暂不发布 npm。
 - 边界门禁：后续代码须保持 `.scd/architecture.md` §2 单向依赖（由 `dependency-cruiser` 与 `@microsoft/api-extractor` 强制校验）。
 - 外部依赖（`ai`、`@standard-schema/spec`、`memfs`）只允许出现在对应隔离包中，不得穿透 `contracts` / `plugin-sdk` / `harness-core`。
+
+## 常用命令
+
+- 安装：`pnpm install`（Node.js `>=22`；`packageManager` 钉住 pnpm `10.34.10`，直接调用 `pnpm` 自动切版）。
+- 类型检查：`pnpm typecheck`（strict，同时发射声明到 `dist/` 供 api-extractor 消费）。
+- 测试：`pnpm test`（vitest `projects`：各包占位测试 + `tests/a3-forbidden-edges.test.mjs` 依赖门禁反例）。
+- 依赖门禁：`pnpm lint:deps`（`.dependency-cruiser.cjs`，六禁边 9 条 error 规则；改动依赖或包结构后必须复跑反例套件）。
+- API 基线：`pnpm api-extract`（报告在 `packages/*/etc/*.api.md`；公开面变更须同步更新基线）。
+- 变更集：`pnpm changeset`（全部包 `private: true`）。
+- 外部依赖精确锁定版本与官方文档核对记录：[`docs/dependency-locks.md`](docs/dependency-locks.md)。

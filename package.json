@@ -1,0 +1,24 @@
+{
+  "name": "agent-harness-monorepo",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "lint:deps": "depcruise packages --config .dependency-cruiser.cjs",
+    "api-extract": "pnpm -r typecheck && node scripts/run-api-extractor.mjs",
+    "changeset": "changeset"
+  },
+  "devDependencies": {
+    "@changesets/cli": "3.2.0",
+    "@microsoft/api-extractor": "7.61.2",
+    "dependency-cruiser": "18.9.1",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

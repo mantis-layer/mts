@@ -14,7 +14,7 @@
 
 ## 当前状态
 
-已完成 M0–M2 产品契约、顶层架构、规范契约与 GitHub DAG 建图（`#55`–`#63`）。代码脚手架将在 `#56`（`m0-repo-bootstrap`）落地。
+已完成 M0–M2 产品契约、顶层架构、规范契约与 GitHub DAG 建图（`#55`–`#63`）。`#56`（`m0-repo-bootstrap`）已落地 pnpm workspace 7 包骨架与依赖门禁：`dependency-cruiser` 强制 `.scd/architecture.md` §2 六条禁边（`tests/a3-forbidden-edges.test.mjs` 反例实证），`@microsoft/api-extractor` 维护各包公开 API 基线（`packages/*/etc/*.api.md`）。
 
 ## License
 

@@ -2,8 +2,11 @@
 node_modules/
 dist/
 coverage/
+*.tsbuildinfo
+etc/temp/
 *.tgz
 *.log
+.pnpm-debug.log*
 .env
 .env.*
 !.env.example
