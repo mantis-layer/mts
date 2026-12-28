@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/contracts/run-snapshot.schema.json",
+  "title": "Agent Harness Run Snapshot (In-Memory Export Sample)",
+  "description": "Minimal serializable snapshot used for M2 H1->H2 upgrade and read-only interpretation checks (FR-008). Does not imply cross-process write recovery.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "durability",
+    "hostVersion",
+    "runId",
+    "sessionId",
+    "agentDefinitionId",
+    "state",
+    "bindingSnapshot",
+    "historyRevision",
+    "userConstraints",
+    "pendingApprovals",
+    "openToolCalls",
+    "operations",
+    "exportedAt"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "1.0.0" },
+    "durability": { "type": "string", "const": "in-memory" },
+    "hostVersion": { "type": "string", "minLength": 1 },
+    "runId": { "type": "string", "minLength": 1 },
+    "sessionId": { "type": "string", "minLength": 1 },
+    "agentDefinitionId": { "type": "string", "minLength": 1 },
+    "state": {
+      "type": "string",
+      "enum": ["accepted", "queued", "running", "waiting", "finalizing", "completed", "failed", "cancelled"]
+    },
+    "waitingReason": {
+      "type": "string",
+      "enum": ["approval_required", "user_input_required", "external_check_required", "other"]
+    },
+    "terminalReason": {
+      "type": "string",
+      "enum": ["goal_satisfied", "model_length_limit", "model_content_filter", "user_cancelled", "timeout", "policy_denied", "missing_capability", "error", "pending_action_only"]
+    },
+    "bindingSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["loopId", "compactionId"],
+      "properties": {
+        "presetId": { "type": "string", "minLength": 1 },
+        "loopId": { "type": "string", "minLength": 1 },
+        "compactionId": { "type": "string", "minLength": 1 },
+        "modelProviderId": { "type": "string", "minLength": 1 },
+        "workspaceProviderId": { "type": "string", "minLength": 1 },
+        "toolIds": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        }
+      }
+    },
+    "workspaceBaseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workspaceId", "revision"],
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "rootId": { "type": "string", "minLength": 1 },
+        "revision": { "type": "string", "minLength": 1 },
+        "includesUncommitted": { "type": "boolean" }
+      }
+    },
+    "historyRevision": { "type": "integer", "minimum": 0 },
+    "userConstraints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "text", "sourceSeq"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "text": { "type": "string", "minLength": 1 },
+          "sourceSeq": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "pendingApprovals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["approvalId", "action", "workspaceId", "resourceId", "baselineRevision", "diffHash", "status"],
+        "properties": {
+          "approvalId": { "type": "string", "minLength": 1 },
+          "action": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*:[a-z][a-z0-9_.-]*$" },
+          "workspaceId": { "type": "string", "minLength": 1 },
+          "resourceId": { "type": "string", "minLength": 1 },
+          "baselineRevision": { "type": "string", "minLength": 1 },
+          "diffHash": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+          "status": { "type": "string", "enum": ["pending", "approved", "rejected", "invalidated", "consumed"] }
+        }
+      }
+    },
+    "openToolCalls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["toolCallId", "toolId", "status"],
+        "properties": {
+          "toolCallId": { "type": "string", "minLength": 1 },
+          "toolId": { "type": "string", "minLength": 1 },
+          "status": { "type": "string", "enum": ["proposed", "awaiting_approval", "executing", "effect_unknown"] }
+        }
+      }
+    },
+    "operations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["operationId", "kind", "effectState", "attemptCount"],
+        "properties": {
+          "operationId": { "type": "string", "minLength": 1 },
+          "kind": { "type": "string", "minLength": 1 },
+          "effectState": { "type": "string", "enum": ["not_started", "applied", "rejected", "unknown"] },
+          "attemptCount": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "strategyState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owner", "formatVersion", "payload"],
+      "properties": {
+        "owner": { "type": "string", "minLength": 1 },
+        "formatVersion": { "type": "string", "minLength": 1 },
+        "payload": { "type": "object" }
+      }
+    },
+    "exportedAt": { "type": "string", "format": "date-time" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "state": { "const": "waiting" } }, "required": ["state"] },
+      "then": { "required": ["waitingReason"] }
+    },
+    {
+      "if": { "properties": { "state": { "enum": ["completed", "failed", "cancelled"] } }, "required": ["state"] },
+      "then": { "required": ["terminalReason"] }
+    }
+  ]
+}

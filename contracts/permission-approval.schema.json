@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/contracts/permission-approval.schema.json",
+  "title": "Agent Harness Permission Decision and Bound Approval",
+  "description": "Default-deny permission decision and target/revision/diff-bound approval grant (FR-006).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "decisionId",
+    "decision",
+    "reasonCode",
+    "principal",
+    "actor",
+    "action",
+    "target"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "1.0.0" },
+    "decisionId": { "type": "string", "minLength": 1 },
+    "decision": { "type": "string", "enum": ["allow", "deny", "ask"] },
+    "reasonCode": {
+      "type": "string",
+      "enum": [
+        "explicit_deny",
+        "no_grant_default_deny",
+        "policy_eval_error",
+        "approval_required",
+        "approval_missing_channel",
+        "grant_valid",
+        "approval_valid",
+        "approval_baseline_mismatch",
+        "approval_diff_mismatch",
+        "approval_revoked",
+        "approval_expired"
+      ]
+    },
+    "message": { "type": "string" },
+    "principal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["user", "service", "system"] }
+      }
+    },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agentId", "role"],
+      "properties": {
+        "agentId": { "type": "string", "minLength": 1 },
+        "role": { "type": "string", "minLength": 1 },
+        "delegationChain": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "action": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.-]*:[a-z][a-z0-9_.-]*$"
+    },
+    "target": { "$ref": "#/$defs/resourceTarget" },
+    "approval": { "$ref": "#/$defs/boundApproval" },
+    "decidedAt": { "type": "string", "format": "date-time" }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "decision": { "const": "allow" }, "reasonCode": { "const": "approval_valid" } },
+        "required": ["decision", "reasonCode"]
+      },
+      "then": { "required": ["approval"] }
+    }
+  ],
+  "$defs": {
+    "resourceTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workspaceId", "resourceId"],
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "rootId": { "type": "string", "minLength": 1 },
+        "resourceId": { "type": "string", "minLength": 1 },
+        "baselineRevision": { "type": "string", "minLength": 1 },
+        "diffHash": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+      }
+    },
+    "boundApproval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "approvalId",
+        "approvedBy",
+        "action",
+        "target",
+        "status",
+        "decidedAt"
+      ],
+      "properties": {
+        "approvalId": { "type": "string", "minLength": 1 },
+        "approvedBy": { "type": "string", "minLength": 1 },
+        "action": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_.-]*:[a-z][a-z0-9_.-]*$"
+        },
+        "target": {
+          "allOf": [
+            { "$ref": "#/$defs/resourceTarget" },
+            { "required": ["baselineRevision", "diffHash"] }
+          ]
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["once", "run"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected", "invalidated", "consumed"]
+        },
+        "decidedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "@agent-harness/example-readonly-loop",
+  "version": "0.1.0",
+  "entry": "./dist/index.js",
+  "stability": "S2",
+  "runtime": {
+    "node": ">=22.0.0",
+    "moduleFormat": "esm",
+    "requiresDurability": ["in-memory"]
+  },
+  "contributions": [
+    {
+      "id": "readonly-investigate-loop",
+      "kind": "loop",
+      "contractVersion": "1.0.0",
+      "capabilities": ["loop.readonly-investigate"],
+      "selectionMode": "single"
+    }
+  ],
+  "requires": [
+    {
+      "capability": "workspace.read",
+      "minContractVersion": "1.0.0",
+      "guarantees": ["root-confined", "revision-tracked"]
+    }
+  ],
+  "optional": [
+    {
+      "capability": "compaction.proposal",
+      "minContractVersion": "1.0.0"
+    }
+  ],
+  "conflictsWith": [],
+  "orderConstraints": [],
+  "declaredPermissions": ["workspace:read"]
+}

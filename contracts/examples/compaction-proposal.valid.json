@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "1.0.0",
+  "proposalId": "cmp_001",
+  "pluginId": "@agent-harness/example-obligation-compaction",
+  "baseHistoryRevision": 12,
+  "coveredRange": { "fromSeq": 0, "toSeq": 8 },
+  "summary": "Read install.md (W1) and manifest S1 (target 2.4). Rejected naive global replace P1 because migration note for 2.2 must stay unchanged.",
+  "protectedObligations": {
+    "userConstraints": [
+      {
+        "id": "cst_keep_note",
+        "text": "Preserve user's uncommitted proxy network note.",
+        "sourceSeq": 0
+      },
+      {
+        "id": "cst_keep_migration",
+        "text": "Keep historical upgrade condition referencing version 2.2.",
+        "sourceSeq": 4
+      }
+    ],
+    "pendingApprovalIds": ["apr_001"],
+    "openToolCallIds": ["tc_write_install"],
+    "evidenceRefs": ["art_val_p1_fail"]
+  },
+  "sourceRefs": ["seq:0", "seq:2", "seq:4", "art_val_p1_fail"],
+  "uncertainties": []
+}

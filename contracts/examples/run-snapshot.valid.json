@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "1.0.0",
+  "durability": "in-memory",
+  "hostVersion": "0.1.0-h1",
+  "runId": "run_001",
+  "sessionId": "sess_001",
+  "agentDefinitionId": "def_doc_maintainer",
+  "state": "waiting",
+  "waitingReason": "approval_required",
+  "bindingSnapshot": {
+    "presetId": "react",
+    "loopId": "@agent-harness/example-readonly-loop:readonly-investigate-loop",
+    "compactionId": "@agent-harness/example-obligation-compaction:obligation-compaction",
+    "modelProviderId": "@agent-harness/adapter-ai-sdk",
+    "workspaceProviderId": "@agent-harness/workspace-local",
+    "toolIds": ["workspace.read", "doc.validate_version", "workspace.propose_patch"]
+  },
+  "workspaceBaseline": {
+    "workspaceId": "ws_docs",
+    "rootId": "root_install",
+    "revision": "rev_w1",
+    "includesUncommitted": true
+  },
+  "historyRevision": 12,
+  "userConstraints": [
+    {
+      "id": "cst_keep_note",
+      "text": "Preserve user's uncommitted proxy network note.",
+      "sourceSeq": 0
+    },
+    {
+      "id": "cst_keep_migration",
+      "text": "Keep historical upgrade condition referencing version 2.2.",
+      "sourceSeq": 4
+    }
+  ],
+  "pendingApprovals": [
+    {
+      "approvalId": "apr_001",
+      "action": "workspace:write",
+      "workspaceId": "ws_docs",
+      "resourceId": "docs/install.md",
+      "baselineRevision": "rev_w1",
+      "diffHash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "status": "pending"
+    }
+  ],
+  "openToolCalls": [
+    {
+      "toolCallId": "tc_write_install",
+      "toolId": "workspace.propose_patch",
+      "status": "awaiting_approval"
+    }
+  ],
+  "operations": [
+    {
+      "operationId": "op_patch_install",
+      "kind": "workspace.write",
+      "effectState": "not_started",
+      "attemptCount": 0
+    }
+  ],
+  "strategyState": {
+    "owner": "@agent-harness/example-readonly-loop",
+    "formatVersion": "1.0.0",
+    "payload": { "phase": "awaiting_patch_approval" }
+  },
+  "exportedAt": "2026-12-28T11:45:00+08:00"
+}

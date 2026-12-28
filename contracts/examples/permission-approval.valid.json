@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "1.0.0",
+  "decisionId": "dec_001",
+  "decision": "allow",
+  "reasonCode": "approval_valid",
+  "message": "Approved for exact baseline W1 and patch diff P2.",
+  "principal": { "id": "user_01", "kind": "user" },
+  "actor": { "agentId": "doc-maintainer", "role": "editor", "delegationChain": ["user_01", "doc-maintainer"] },
+  "action": "workspace:write",
+  "target": {
+    "workspaceId": "ws_docs",
+    "rootId": "root_install",
+    "resourceId": "docs/install.md",
+    "baselineRevision": "rev_w1",
+    "diffHash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  },
+  "approval": {
+    "approvalId": "apr_001",
+    "approvedBy": "user_01",
+    "action": "workspace:write",
+    "target": {
+      "workspaceId": "ws_docs",
+      "rootId": "root_install",
+      "resourceId": "docs/install.md",
+      "baselineRevision": "rev_w1",
+      "diffHash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "scope": "once",
+    "status": "approved",
+    "decidedAt": "2026-12-28T11:45:00+08:00"
+  },
+  "decidedAt": "2026-12-28T11:45:01+08:00"
+}

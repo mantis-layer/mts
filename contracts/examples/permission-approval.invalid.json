@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "1.0.0",
+  "decisionId": "dec_bad_missing_approval",
+  "decision": "allow",
+  "reasonCode": "approval_valid",
+  "principal": { "id": "user_01", "kind": "user" },
+  "actor": { "agentId": "doc-maintainer", "role": "editor" },
+  "action": "workspace:write",
+  "target": {
+    "workspaceId": "ws_docs",
+    "resourceId": "docs/install.md",
+    "baselineRevision": "rev_w1"
+  }
+}
