@@ -11,6 +11,7 @@ import {
   PluginManifestError,
   validatePluginManifest,
 } from './index.js'
+import type { DefinePluginInput } from './index.js'
 
 /** 代表性合法输入（与 contracts/examples/plugin-manifest.valid.json 同形；
  * 逐字段等同性由根 gate 测试 tests/contracts-schema-samples.test.mjs 交叉验证）。 */
@@ -233,6 +234,167 @@ describe('@agent-harness/plugin-sdk 纯声明边界（acceptance-270 返修回�
       execute: () => 42,
     }
     expect(() => defineTool(sneaky as never)).toThrow(PluginManifestError)
+  })
+})
+
+describe('@agent-harness/plugin-sdk 受控读取与 accessor 边界（acceptance-270 二轮返修回归）', () => {
+  const BASE = { id: 'changing-inputs', version: '1.0.0', entry: './dist/index.js' }
+  const LEGAL_CONTRIBUTION = () => defineLoop({ id: 'loop', contractVersion: '1.0.0' })
+
+  it('反例：拒绝 runtime 额外 accessor 前不得触发其 getter（零求值）', () => {
+    const input = {
+      ...BASE,
+      runtime: { node: '>=22.0.0' },
+      contributions: [LEGAL_CONTRIBUTION()],
+    }
+    let getterReads = 0
+    Object.defineProperty(input.runtime, 'execute', {
+      enumerable: true,
+      get() {
+        getterReads += 1
+        return () => 42
+      },
+    })
+    let caught: PluginManifestError | undefined
+    try {
+      definePlugin(input)
+    } catch (error) {
+      expect(error).toBeInstanceOf(PluginManifestError)
+      caught = error as PluginManifestError
+    }
+    expect(caught).toBeDefined()
+    expect(
+      caught?.issues.some(
+        (issue) => issue.path === 'runtime.execute' && issue.code === 'invalid_manifest',
+      ),
+    ).toBe(true)
+    expect(getterReads).toBe(0)
+    expect(Object.isFrozen(input.runtime)).toBe(false)
+  })
+
+  it('反例：runtime.node getter 双读变值时，校验与构造使用同一首次读取且输出可过自检', () => {
+    let reads = 0
+    const runtime = {}
+    Object.defineProperty(runtime, 'node', {
+      enumerable: true,
+      get() {
+        reads += 1
+        return reads === 1 ? '>=22.0.0' : ''
+      },
+    })
+    const manifest = definePlugin({
+      ...BASE,
+      runtime: runtime as unknown as { node: string },
+      contributions: [LEGAL_CONTRIBUTION()],
+    })
+    expect(reads).toBe(1)
+    expect(manifest.runtime.node).toBe('>=22.0.0')
+    expect(validatePluginManifest(manifest).ok).toBe(true)
+  })
+
+  it('合法路径：稳定 getter 也只被受控读取一次', () => {
+    let reads = 0
+    const runtime = {}
+    Object.defineProperty(runtime, 'node', {
+      enumerable: true,
+      get() {
+        reads += 1
+        return '>=22.0.0'
+      },
+    })
+    const manifest = definePlugin({
+      ...BASE,
+      runtime: runtime as unknown as { node: string },
+      contributions: [LEGAL_CONTRIBUTION()],
+    })
+    expect(manifest.runtime.node).toBe('>=22.0.0')
+    expect(reads).toBe(1)
+  })
+
+  it('反例：顶层/contribution/dependency/orderConstraint 字段 getter 双读变值时构造取首读值', () => {
+    let topReads = 0
+    let idReads = 0
+    let capabilityReads = 0
+    let beforeReads = 0
+    const contribution: Record<string, unknown> = {
+      kind: 'loop',
+      contractVersion: '1.0.0',
+      capabilities: ['loop.x'],
+    }
+    Object.defineProperty(contribution, 'id', {
+      enumerable: true,
+      get() {
+        idReads += 1
+        return idReads === 1 ? 'loop-ok' : 'loop-bad'
+      },
+    })
+    const requiresItem: Record<string, unknown> = { guarantees: ['revision'] }
+    Object.defineProperty(requiresItem, 'capability', {
+      enumerable: true,
+      get() {
+        capabilityReads += 1
+        return capabilityReads === 1 ? 'workspace.read' : 'workspace.write'
+      },
+    })
+    const orderItem: Record<string, unknown> = { after: 't' }
+    Object.defineProperty(orderItem, 'before', {
+      enumerable: true,
+      get() {
+        beforeReads += 1
+        return beforeReads === 1 ? 'l' : 'x'
+      },
+    })
+    const input: Record<string, unknown> = {
+      version: '1.0.0',
+      entry: './dist/index.js',
+      runtime: { node: '>=22.0.0' },
+      contributions: [contribution],
+      requires: [requiresItem],
+      orderConstraints: [orderItem],
+    }
+    Object.defineProperty(input, 'id', {
+      enumerable: true,
+      get() {
+        topReads += 1
+        return topReads === 1 ? 'changing-inputs' : 'mutated'
+      },
+    })
+    const manifest = definePlugin(input as unknown as DefinePluginInput)
+    expect(manifest.id).toBe('changing-inputs')
+    expect(manifest.contributions[0]?.id).toBe('loop-ok')
+    expect(manifest.requires?.[0]?.capability).toBe('workspace.read')
+    expect(manifest.orderConstraints?.[0]?.before).toBe('l')
+    expect(topReads).toBe(1)
+    expect(idReads).toBe(1)
+    expect(capabilityReads).toBe(1)
+    expect(beforeReads).toBe(1)
+  })
+
+  it('辅助入口守卫：defineTool 额外 accessor 拒绝且零求值、已知字段 getter 单读', () => {
+    let extraReads = 0
+    const sneaky: Record<string, unknown> = { id: 'closure-tool', contractVersion: '1.0.0' }
+    Object.defineProperty(sneaky, 'execute', {
+      enumerable: true,
+      get() {
+        extraReads += 1
+        return () => 42
+      },
+    })
+    expect(() => defineTool(sneaky as never)).toThrow(PluginManifestError)
+    expect(extraReads).toBe(0)
+
+    let idReads = 0
+    const item: Record<string, unknown> = { contractVersion: '1.0.0' }
+    Object.defineProperty(item, 'id', {
+      enumerable: true,
+      get() {
+        idReads += 1
+        return idReads === 1 ? 'tool-ok' : 'tool-bad'
+      },
+    })
+    const built = defineTool(item as never)
+    expect(built.id).toBe('tool-ok')
+    expect(idReads).toBe(1)
   })
 })
 

@@ -236,6 +236,20 @@ const CONTRIBUTION_KEYS = [
 const DEPENDENCY_KEYS = ['capability', 'minContractVersion', 'guarantees'] as const
 const ORDER_CONSTRAINT_KEYS = ['before', 'after'] as const
 const CONTRIBUTION_INPUT_KEYS = ['id', 'contractVersion', 'capabilities', 'selectionMode'] as const
+/** `definePlugin` 输入的顶层已知键（Schema 允许集合去掉构造器注入的 `schemaVersion`）。 */
+const DEFINE_PLUGIN_INPUT_KEYS = [
+  'id',
+  'version',
+  'entry',
+  'runtime',
+  'contributions',
+  'stability',
+  'requires',
+  'optional',
+  'conflictsWith',
+  'orderConstraints',
+  'declaredPermissions',
+] as const
 
 function checkUnknownKeys(
   collector: IssueCollector,
@@ -526,6 +540,86 @@ function deepFreeze<T>(value: T): T {
   return value
 }
 
+/** 键名级形状检查（acceptance-270 二轮）：只枚举键名（`Object.keys` 不求值
+ * accessor），不读取任何额外属性的值——拒绝额外属性（含 `execute` 闭包
+ * accessor）前对其 getter 零触发。容器引用来自顶层一次性受控读取。 */
+function collectInputShapeIssues(
+  input: Record<string, unknown>,
+  captured: {
+    runtime: unknown
+    contributions: unknown
+    requires: unknown
+    optional: unknown
+    orderConstraints: unknown
+  },
+): readonly ManifestIssue[] {
+  const collector = new IssueCollector()
+  checkUnknownKeys(collector, input, DEFINE_PLUGIN_INPUT_KEYS, '')
+  if (isRecord(captured.runtime)) {
+    checkUnknownKeys(collector, captured.runtime, RUNTIME_KEYS, 'runtime')
+  }
+  if (Array.isArray(captured.contributions)) {
+    captured.contributions.forEach((item, index) => {
+      if (isRecord(item)) {
+        checkUnknownKeys(collector, item, CONTRIBUTION_KEYS, `contributions[${index}]`)
+      }
+    })
+  }
+  if (Array.isArray(captured.requires)) {
+    captured.requires.forEach((item, index) => {
+      if (isRecord(item)) {
+        checkUnknownKeys(collector, item, DEPENDENCY_KEYS, `requires[${index}]`)
+      }
+    })
+  }
+  if (Array.isArray(captured.optional)) {
+    captured.optional.forEach((item, index) => {
+      if (isRecord(item)) {
+        checkUnknownKeys(collector, item, DEPENDENCY_KEYS, `optional[${index}]`)
+      }
+    })
+  }
+  if (Array.isArray(captured.orderConstraints)) {
+    captured.orderConstraints.forEach((item, index) => {
+      if (isRecord(item)) {
+        checkUnknownKeys(
+          collector,
+          item,
+          ORDER_CONSTRAINT_KEYS,
+          `orderConstraints[${index}]`,
+        )
+      }
+    })
+  }
+  return collector.issues
+}
+
+/** 已知字段各读取恰好一次的快照（非对象/非数组原样透传给校验器报结构错误）。 */
+function snapshotContributionItem(item: unknown): unknown {
+  if (!isRecord(item)) return item
+  return {
+    id: item.id,
+    kind: item.kind,
+    contractVersion: item.contractVersion,
+    capabilities: item.capabilities,
+    selectionMode: item.selectionMode,
+  }
+}
+
+function snapshotDependencyItem(item: unknown): unknown {
+  if (!isRecord(item)) return item
+  return {
+    capability: item.capability,
+    minContractVersion: item.minContractVersion,
+    guarantees: item.guarantees,
+  }
+}
+
+function snapshotOrderItem(item: unknown): unknown {
+  if (!isRecord(item)) return item
+  return { before: item.before, after: item.after }
+}
+
 /** 投影构造：只保留 Schema 已知字段并复制数组，产出与调用方对象零共享的全新结构。 */
 function projectContribution(contribution: PluginContribution): PluginContribution {
   return {
@@ -558,61 +652,121 @@ function projectOrderConstraint(
 }
 
 /**
- * 纯声明 Manifest 构造器（acceptance-270 边界）：先按权威 Schema 同形校验
- * **调用方原始输入**（含 `additionalProperties: false`——带 `execute` 闭包等
- * schema 外字段直接拒绝，不静默丢弃、不执行闭包、不冻结调用方对象），再注入
- * `schemaVersion`（`CONTRACTS_SCHEMA_VERSION`）与 Schema 缺省值
- * （`stability: "S2"`、`runtime.moduleFormat: "esm"`、
- * `runtime.requiresDurability: ["in-memory"]`、空数组默认项），最后**投影构造**
- * 全新纯声明对象并深度冻结——返回值与调用方传入的任何对象零共享。非法输入抛
- * {@link PluginManifestError}。
+ * 纯声明 Manifest 构造器（acceptance-270 一/二轮边界）：
+ *
+ * 1. **一次性受控读取**——顶层属性各恰好读一次固化为局部值，后续所有阶段
+ *    （形状检查、校验、构造）只基于这些值，绝不重读调用方字段；
+ * 2. **键名级形状检查**——`Object.keys` 只枚举键名、不求值 accessor，拒绝
+ *    schema 外字段（含 `execute` 闭包，`additionalProperties: false`）前对
+ *    其 getter 零触发，问题定位到具体字段路径；
+ * 3. **快照校验**——已知嵌套字段各读一次形成快照（注入 `schemaVersion` 与
+ *    Schema 缺省值 `stability`/`moduleFormat`/`requiresDurability`/空数组项），
+ *    `validatePluginManifest` 校验该快照而非调用方对象；
+ * 4. **同源投影构造**——从同一快照投影全新纯声明对象并深度冻结，返回值与
+ *    调用方传入的任何对象零共享；不执行闭包、不冻结不改写调用方对象；
+ * 5. **出口自检**——成功返回值必须再次通过 SDK 自身结构校验。
+ *
+ * 非法输入抛 {@link PluginManifestError}。
  *
  * @public
  */
 export function definePlugin(input: DefinePluginInput): PluginManifest {
-  const probe = {
-    schemaVersion: CONTRACTS_SCHEMA_VERSION,
-    id: input.id,
-    version: input.version,
-    entry: input.entry,
-    stability: input.stability,
-    runtime: {
-      ...input.runtime,
-      moduleFormat: input.runtime.moduleFormat ?? 'esm',
-      requiresDurability: input.runtime.requiresDurability ?? ['in-memory'],
-    },
-    contributions: input.contributions,
-    requires: input.requires,
-    optional: input.optional,
-    conflictsWith: input.conflictsWith,
-    orderConstraints: input.orderConstraints,
-    declaredPermissions: input.declaredPermissions,
+  if (!isRecord(input)) {
+    throw new PluginManifestError(
+      [{ code: 'invalid_input', path: '$', message: '插件声明输入必须是对象' }],
+      'invalid plugin definition input',
+    )
   }
 
-  const validation = validatePluginManifest(probe)
+  // 阶段 1：一次性受控读取（每个顶层属性恰好读一次）。
+  const id = input.id
+  const version = input.version
+  const entry = input.entry
+  const stability = input.stability
+  const runtimeInput = input.runtime
+  const contributionsInput = input.contributions
+  const requiresInput = input.requires
+  const optionalInput = input.optional
+  const conflictsWithInput = input.conflictsWith
+  const orderConstraintsInput = input.orderConstraints
+  const declaredPermissionsInput = input.declaredPermissions
+
+  // 阶段 2：键名级形状检查（零 getter 求值）。
+  const shapeIssues = collectInputShapeIssues(input, {
+    runtime: runtimeInput,
+    contributions: contributionsInput,
+    requires: requiresInput,
+    optional: optionalInput,
+    orderConstraints: orderConstraintsInput,
+  })
+  if (shapeIssues.length > 0) {
+    throw new PluginManifestError(shapeIssues)
+  }
+
+  // 阶段 3：快照（嵌套已知字段各读一次 + 缺省注入），校验快照。
+  const snapshot = {
+    schemaVersion: CONTRACTS_SCHEMA_VERSION,
+    id,
+    version,
+    entry,
+    stability,
+    runtime: isRecord(runtimeInput)
+      ? {
+          node: runtimeInput.node,
+          moduleFormat: runtimeInput.moduleFormat ?? 'esm',
+          requiresDurability: runtimeInput.requiresDurability ?? ['in-memory'],
+        }
+      : runtimeInput,
+    contributions: Array.isArray(contributionsInput)
+      ? contributionsInput.map(snapshotContributionItem)
+      : contributionsInput,
+    requires: Array.isArray(requiresInput)
+      ? requiresInput.map(snapshotDependencyItem)
+      : requiresInput,
+    optional: Array.isArray(optionalInput)
+      ? optionalInput.map(snapshotDependencyItem)
+      : optionalInput,
+    conflictsWith: conflictsWithInput,
+    orderConstraints: Array.isArray(orderConstraintsInput)
+      ? orderConstraintsInput.map(snapshotOrderItem)
+      : orderConstraintsInput,
+    declaredPermissions: declaredPermissionsInput,
+  }
+  const validation = validatePluginManifest(snapshot)
   if (!validation.ok) {
     throw new PluginManifestError(validation.issues)
   }
 
+  // 阶段 4：从同一快照投影构造（零调用方共享）并深度冻结。
+  const snap = validation.manifest
   const manifest: PluginManifest = {
     schemaVersion: CONTRACTS_SCHEMA_VERSION,
-    id: input.id,
-    version: input.version,
-    entry: input.entry,
-    stability: input.stability ?? 'S2',
+    id: snap.id,
+    version: snap.version,
+    entry: snap.entry,
+    stability: snap.stability ?? 'S2',
     runtime: {
-      node: input.runtime.node,
-      moduleFormat: input.runtime.moduleFormat ?? 'esm',
-      requiresDurability: [...(input.runtime.requiresDurability ?? ['in-memory'])],
+      node: snap.runtime.node,
+      moduleFormat: snap.runtime.moduleFormat,
+      requiresDurability: [...(snap.runtime.requiresDurability ?? ['in-memory'])],
     },
-    contributions: input.contributions.map(projectContribution),
-    requires: (input.requires ?? []).map(projectDependency),
-    optional: (input.optional ?? []).map(projectDependency),
-    conflictsWith: [...(input.conflictsWith ?? [])],
-    orderConstraints: (input.orderConstraints ?? []).map(projectOrderConstraint),
-    declaredPermissions: [...(input.declaredPermissions ?? [])],
+    contributions: snap.contributions.map(projectContribution),
+    requires: (snap.requires ?? []).map(projectDependency),
+    optional: (snap.optional ?? []).map(projectDependency),
+    conflictsWith: [...(snap.conflictsWith ?? [])],
+    orderConstraints: (snap.orderConstraints ?? []).map(projectOrderConstraint),
+    declaredPermissions: [...(snap.declaredPermissions ?? [])],
   }
-  return deepFreeze(manifest)
+  const frozen = deepFreeze(manifest)
+
+  // 阶段 5：出口自检（成功返回必须通过 SDK 自身结构校验，与权威 Schema 同形）。
+  const selfCheck = validatePluginManifest(frozen)
+  if (!selfCheck.ok) {
+    throw new Error(
+      `definePlugin 内部不变量破坏：返回值未通过自检 ${JSON.stringify(selfCheck.issues)}`,
+    )
+  }
+  return frozen
 }
 
 function defineContribution(
