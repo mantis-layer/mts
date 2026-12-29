@@ -1,10 +1,12 @@
 // A3 依赖门禁反例套件（P0 · 先红后绿 ATDD）。
 //
 // 目标：证明 `.dependency-cruiser.cjs` 真实检出 `.scd/architecture.md` §2 六条
-// 强制边界的每条禁边（a3-1a…a3-6），外加独验观察到的六个漏边（首验四条：
+// 强制边界的每条禁边（a3-1a…a3-6），外加独验观察到的八个漏边（首验四条：
 // a3-2b/a3-3b 外部 npm 依赖、a3-7 工作区外 core fs、a3-8 包内/跨包循环；
 // 二轮两条：a3-2c/a3-3c plugin-sdk 与 presets 生产面导入 node:path 被
-// 解析为 core 裸名后放行），而不是"规则写了但检不出"的纸面门禁。
+// 解析为 core 裸名后放行；四轮两条：a3-9 外部插件导入内部包；五轮两条：
+// a3-10 外部 Loop/Compaction 插件的第三方 npm 生产依赖），而不是
+// "规则写了但检不出"的纸面门禁。
 //
 // 红：无规则文件时（或规则漏检时）本套件在目标断言上精准失败 —— depcruise
 //     正常运行（非环境错误）却报出 0 违规、退出码 0，违规漏过。
@@ -91,7 +93,15 @@ function buildCleanFixture(rootDir) {
     // 合法对照（a3-9）：外部插件来源只依赖 plugin-sdk 是 §2.2 允许的边。
     'packages/acceptance-external/src/index.ts':
       "import '@agent-harness/plugin-sdk'\n" +
-      'export const EXTERNAL_PLUGIN_OK = true\n',
+      "import { HELPER_FLAG } from './helper.js'\n" +
+      'export const EXTERNAL_PLUGIN_OK = true && HELPER_FLAG\n',
+    // 合法对照（a3-10）：外部插件夹具的相对内部导入不受影响。
+    'packages/acceptance-external/src/helper.ts': 'export const HELPER_FLAG = true\n',
+    // 合法对照（a3-10）：外部插件的测试文件导入工具链（vitest）豁免（与 a3-2b/a3-3b 同构）。
+    'packages/acceptance-external/src/index.test.ts':
+      "import { expect, it } from 'vitest'\n" +
+      "import { EXTERNAL_PLUGIN_OK } from './index.js'\n" +
+      'it("legal", () => expect(EXTERNAL_PLUGIN_OK).toBe(true))\n',
     'packages/plugin-sdk/package.json':
       '{"name":"@agent-harness/plugin-sdk","version":"0.0.0","private":true,"type":"module","main":"./src/index.ts"}\n',
   })
@@ -300,6 +310,33 @@ function buildViolations() {
     externalLocal: { 'node_modules/@agent-harness/contracts': 'packages/contracts' },
   })
 
+  // §2.2 外部 Loop 插件零第三方 npm 生产依赖（五轮独验漏边：
+  // dependency-cruiser 写入生产 dependencies 并导入，真实解析却退出 0）
+  cases.push({
+    id: 'edge15-external-loop-npm',
+    rule: 'a3-10-external-plugin-no-external-npm',
+    files: {
+      'packages/acceptance-external-loop/package.json':
+        '{"name":"acceptance-external-loop","version":"0.0.1","private":true,"type":"module","main":"./src/index.ts","dependencies":{"dependency-cruiser":"18.9.1"}}\n',
+      'packages/acceptance-external-loop/src/index.ts':
+        "import { cruise } from 'dependency-cruiser'\nexport const probe = typeof cruise\n",
+    },
+    external: { 'node_modules/dependency-cruiser': 'node_modules/dependency-cruiser' },
+  })
+
+  // §2.2 外部 Compaction 插件零第三方 npm 生产依赖（同上，Compaction 夹具形态）
+  cases.push({
+    id: 'edge16-external-compaction-npm',
+    rule: 'a3-10-external-plugin-no-external-npm',
+    files: {
+      'packages/acceptance-compaction-plugin/package.json':
+        '{"name":"acceptance-compaction-plugin","version":"0.0.1","private":true,"type":"module","main":"./src/index.ts","dependencies":{"dependency-cruiser":"18.9.1"}}\n',
+      'packages/acceptance-compaction-plugin/src/index.ts':
+        "import { cruise } from 'dependency-cruiser'\nexport const probe = typeof cruise\n",
+    },
+    external: { 'node_modules/dependency-cruiser': 'node_modules/dependency-cruiser' },
+  })
+
   return cases.map((c) => {
     const rootDir = join(fixtureRoot, c.id)
     writeTree(rootDir, c.files)
@@ -366,7 +403,7 @@ afterAll(() => {
   rmSync(fixtureRoot, { recursive: true, force: true })
 })
 
-describe('T-A3-rules：门禁规则文件覆盖 §2 六条禁边 + 7 条补充漏边（16 条 error 规则）', () => {
+describe('T-A3-rules：门禁规则文件覆盖 §2 六条禁边 + 8 条补充漏边（17 条 error 规则）', () => {
   it('规则文件存在且包含全部规则名', () => {
     expect(existsSync(rulesConfig)).toBe(true)
     const text = readFileSync(rulesConfig, 'utf8')
@@ -387,6 +424,7 @@ describe('T-A3-rules：门禁规则文件覆盖 §2 六条禁边 + 7 条补充�
       'a3-7-only-ws-core-fs',
       'a3-8-no-circular',
       'a3-9-external-plugin-only-plugin-sdk',
+      'a3-10-external-plugin-no-external-npm',
     ]) {
       expect(text).toContain(expected)
     }
