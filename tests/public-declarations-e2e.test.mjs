@@ -234,6 +234,84 @@ describe('T-API-e2e：真实 TS 入口 → 声明生成 → 基线更新 → 门
   )
 
   it(
+    '隐藏对象经公开别名暴露（四轮独验 QaHiddenObject 形态）：--local 退出 1 落盘，门禁按别名右侧悬空拒绝',
+    { timeout: 300000 },
+    () => {
+      const { root, pkgDir } = buildFixture(
+        'internal-alias-e2e',
+        {
+          'src/internal-state.ts':
+            'export interface _QaWorkerState {\n  readonly counter: number\n}\n',
+          'src/index.ts':
+            "import type { _QaWorkerState } from './internal-state.js'\n" +
+            '/** Public alias of a hidden internal type (acceptance negative). @public */\n' +
+            'export type QaHiddenObject = _QaWorkerState\n',
+        },
+        EXTRACTOR_STRICT,
+      )
+      const tsc = compile(pkgDir)
+      expect(tsc.status, `tsc 失败：${tsc.stdout}${tsc.stderr}`).toBe(0)
+      const extractor = updateBaseline(pkgDir)
+      expect(extractor.status).not.toBe(0)
+      expect(extractor.stdout + extractor.stderr).toContain('ae-forgotten-export')
+      const gate = runGate(root)
+      expect(gate.status).toBe(1)
+      expect(gate.stdout + gate.stderr).toContain('_QaWorkerState')
+    },
+  )
+
+  it(
+    '隐藏对象出现在函数返回位置（四轮独验）：--local 退出 1 落盘，门禁按返回类型悬空拒绝',
+    { timeout: 300000 },
+    () => {
+      const { root, pkgDir } = buildFixture(
+        'internal-fnret-e2e',
+        {
+          'src/internal-state.ts':
+            'export interface _QaWorkerState {\n  readonly counter: number\n}\n',
+          'src/index.ts':
+            "import type { _QaWorkerState } from './internal-state.js'\n" +
+            '/** Public factory of a hidden internal type (acceptance negative). @public */\n' +
+            'export function makeWorker(): _QaWorkerState {\n  throw new Error("not implemented")\n}\n',
+        },
+        EXTRACTOR_STRICT,
+      )
+      const tsc = compile(pkgDir)
+      expect(tsc.status, `tsc 失败：${tsc.stdout}${tsc.stderr}`).toBe(0)
+      const extractor = updateBaseline(pkgDir)
+      expect(extractor.status).not.toBe(0)
+      expect(extractor.stdout + extractor.stderr).toContain('ae-forgotten-export')
+      const gate = runGate(root)
+      expect(gate.status).toBe(1)
+      expect(gate.stdout + gate.stderr).toContain('_QaWorkerState')
+    },
+  )
+
+  it(
+    '合法对照：字符串字面量类型（四轮独验 acceptance-control 形态）tsc/基线更新/门禁全程退出 0',
+    { timeout: 300000 },
+    () => {
+      const { root, pkgDir } = buildFixture(
+        'literal-legal-e2e',
+        {
+          'src/index.ts':
+            '/** Legal request with a string literal type (acceptance legal control). @public */\n' +
+            'export interface AcceptanceLogicalRequest {\n  readonly kind: "acceptance-control"\n}\n\n' +
+            '/** Legal literal union alias (acceptance legal control). @public */\n' +
+            'export type RequestKind = "acceptance-control" | "dev-probe"\n',
+        },
+        EXTRACTOR_STRICT,
+      )
+      const tsc = compile(pkgDir)
+      expect(tsc.status, `tsc 失败：${tsc.stdout}${tsc.stderr}`).toBe(0)
+      const extractor = updateBaseline(pkgDir)
+      expect(extractor.status, `extractor 失败：${extractor.stdout}${extractor.stderr}`).toBe(0)
+      const gate = runGate(root)
+      expect(gate.status, `门禁误报：${gate.stdout}${gate.stderr}`).toBe(0)
+    },
+  )
+
+  it(
     '公开别名引用 @internal 对象（显式再导出分支，三轮独验）：仓库式配置下基线更新退出非 0，落盘报告仍被门禁拒绝',
     { timeout: 300000 },
     () => {

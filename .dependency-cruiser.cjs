@@ -4,14 +4,16 @@
  * 六条边界规则展开为 9 条 error 规则（反例套件 `tests/a3-forbidden-edges.test.mjs`
  * 逐条验证检出能力；先红后绿 ATDD，无规则时违规漏过为红）。
  *
- * 另有 6 条补充规则堵独验（PR #64 首验与二轮复验）观察到的漏边：
+ * 另有 7 条补充规则堵独验（PR #64 首验至四轮复验）观察到的漏边：
  * - a3-2b / a3-3b：plugin-sdk、presets 的生产面零外部 npm 依赖（§2.2/§2.3
  *   "仅依赖"约束原先只匹配 `packages/` 内部路径，外部包经 node_modules 漏过）。
  * - a3-2c / a3-3c：plugin-sdk、presets 的生产面禁 Node 内置模块（二轮复验：
  *   `node:path` 解析为 core 裸名后不经 node_modules，上述外部规则放行）。
- * - a3-7：core `fs` 只允许 workspace-local 依赖（§2.6 本地受控 FS 唯一归属；
+ * - a3-7：core `fs` 只允许 workspace-local 依赖（§2.6 本地受管 FS 唯一归属；
  *   `node:fs` 被扫描器解析为 core `fs`，须按 dependencyTypes+裸名双匹配）。
  * - a3-8：全树零循环（§2 DAG 单向；同包内双文件互引也会被 `circular` 捕获）。
+ * - a3-9：外部插件来源只依赖 plugin-sdk（四轮复验：扫描范围内的外部 Loop 夹具
+ *   导入 core/contracts 均退出 0——七包之外的目录没有对应方向规则）。
  *
  * 校准说明（dependency-cruiser 18.9.1 实测）：规则的 to.path 匹配依赖的 resolved
  * 路径 —— 工作区依赖解析为 `packages/<pkg>/...`；外部 npm 依赖为
@@ -149,6 +151,19 @@ module.exports = {
         '§2 单向依赖 DAG 零循环 —— 含同包内文件级实环（双文件互引的两条边均为 circular）',
       from: {},
       to: { circular: true },
+    },
+    {
+      name: 'a3-9-external-plugin-only-plugin-sdk',
+      severity: 'error',
+      comment:
+        '§2.2 外部 Loop/Compaction 插件只依赖 plugin-sdk —— 扫描范围内七个工作区包' +
+        '之外的来源（如示例/外部插件目录）不得导入其余内部包（core/contracts 等）',
+      from: {
+        path: '^packages/(?!(contracts|plugin-sdk|harness-core|presets|workspace-local|adapter-ai-sdk|sdk)(/|$))',
+      },
+      to: {
+        path: '^packages/(contracts|harness-core|presets|workspace-local|adapter-ai-sdk|sdk)(/|$)',
+      },
     },
   ],
   options: {

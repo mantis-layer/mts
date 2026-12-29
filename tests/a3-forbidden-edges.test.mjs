@@ -58,6 +58,14 @@ function linkExternal(rootDir, linkPath, repoTarget) {
   symlinkSync(join(repoRoot, repoTarget), abs, symlinkType)
 }
 
+/** 夹具内链接：目标相对夹具根（模拟 pnpm workspace 的 node_modules 符号链接，
+ * 使裸包名导入解析为夹具内的 `packages/<pkg>/...` 真实路径）。 */
+function linkLocal(rootDir, linkPath, fixtureTarget) {
+  const abs = join(rootDir, linkPath)
+  mkdirSync(dirname(abs), { recursive: true })
+  symlinkSync(join(rootDir, fixtureTarget), abs, symlinkType)
+}
+
 /** 构建一个只含合法边（contracts ← plugin-sdk ← harness-core/presets 链头）的对照树。 */
 function buildCleanFixture(rootDir) {
   writeTree(rootDir, {
@@ -80,7 +88,14 @@ function buildCleanFixture(rootDir) {
     'packages/harness-core/src/index.ts':
       "import { join } from 'node:path'\n" +
       'export const CORE_CAN_USE_PATH = typeof join\n',
+    // 合法对照（a3-9）：外部插件来源只依赖 plugin-sdk 是 §2.2 允许的边。
+    'packages/acceptance-external/src/index.ts':
+      "import '@agent-harness/plugin-sdk'\n" +
+      'export const EXTERNAL_PLUGIN_OK = true\n',
+    'packages/plugin-sdk/package.json':
+      '{"name":"@agent-harness/plugin-sdk","version":"0.0.0","private":true,"type":"module","main":"./src/index.ts"}\n',
   })
+  linkLocal(rootDir, 'node_modules/@agent-harness/plugin-sdk', 'packages/plugin-sdk')
 }
 
 /** 逐禁边 fixture：from 包内一个文件 import 禁止的目标。 */
@@ -254,12 +269,48 @@ function buildViolations() {
     },
   })
 
+  // §2.2 外部插件只依赖 plugin-sdk（四轮独验漏边：外部 Loop 夹具 → core）
+  cases.push({
+    id: 'edge13-external-plugin-core',
+    rule: 'a3-9-external-plugin-only-plugin-sdk',
+    files: {
+      'packages/acceptance-external/src/index.ts':
+        'import "@agent-harness/harness-core";\nexport const acceptanceEdge = true;\n',
+      // 带 package.json 的桩包：裸包名导入经 node_modules 链接解析为
+      // packages/harness-core/src/index.ts（与真实 pnpm workspace 拓扑一致）。
+      'packages/harness-core/package.json':
+        '{"name":"@agent-harness/harness-core","version":"0.0.0","private":true,"type":"module","main":"./src/index.ts"}\n',
+      'packages/harness-core/src/index.ts':
+        'export const HARNESS_CORE_SCHEMA_VERSION = "0.1.0"\n',
+    },
+    externalLocal: { 'node_modules/@agent-harness/harness-core': 'packages/harness-core' },
+  })
+
+  // §2.2 外部插件只依赖 plugin-sdk（四轮独验漏边：外部 Loop 夹具 → contracts）
+  cases.push({
+    id: 'edge14-external-plugin-contracts',
+    rule: 'a3-9-external-plugin-only-plugin-sdk',
+    files: {
+      'packages/acceptance-external/src/index.ts':
+        'import "@agent-harness/contracts";\nexport const acceptanceEdge = true;\n',
+      'packages/contracts/package.json':
+        '{"name":"@agent-harness/contracts","version":"0.0.0","private":true,"type":"module","main":"./src/index.ts"}\n',
+      'packages/contracts/src/index.ts': 'export const CONTRACTS_SCHEMA_VERSION = "0.1.0"\n',
+    },
+    externalLocal: { 'node_modules/@agent-harness/contracts': 'packages/contracts' },
+  })
+
   return cases.map((c) => {
     const rootDir = join(fixtureRoot, c.id)
     writeTree(rootDir, c.files)
     if (c.external) {
       for (const [link, target] of Object.entries(c.external)) {
         linkExternal(rootDir, link, target)
+      }
+    }
+    if (c.externalLocal) {
+      for (const [link, target] of Object.entries(c.externalLocal)) {
+        linkLocal(rootDir, link, target)
       }
     }
     return { ...c, rootDir }
@@ -315,7 +366,7 @@ afterAll(() => {
   rmSync(fixtureRoot, { recursive: true, force: true })
 })
 
-describe('T-A3-rules：门禁规则文件覆盖 §2 六条禁边 + 6 条补充漏边（15 条 error 规则）', () => {
+describe('T-A3-rules：门禁规则文件覆盖 §2 六条禁边 + 7 条补充漏边（16 条 error 规则）', () => {
   it('规则文件存在且包含全部规则名', () => {
     expect(existsSync(rulesConfig)).toBe(true)
     const text = readFileSync(rulesConfig, 'utf8')
@@ -335,6 +386,7 @@ describe('T-A3-rules：门禁规则文件覆盖 §2 六条禁边 + 6 条补充�
       'a3-6-only-ws-imports-memfs',
       'a3-7-only-ws-core-fs',
       'a3-8-no-circular',
+      'a3-9-external-plugin-only-plugin-sdk',
     ]) {
       expect(text).toContain(expected)
     }

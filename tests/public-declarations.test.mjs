@@ -196,6 +196,80 @@ describe('T-API-gate：声明门禁独立于基线拒绝供应商类型', () => 
   )
 
   it(
+    '反例：隐藏对象经公开类型别名暴露（别名右侧，四轮独验 QaHiddenObject 形态）退出 1',
+    { timeout: 120000 },
+    () => {
+      const root = writeFixture('internal-alias-unit', {
+        'packages/adapter-ai-sdk/etc/adapter-ai-sdk.api.md': [
+          '## API Report File for "@agent-harness/adapter-ai-sdk"',
+          '',
+          '```ts',
+          '',
+          '// @public',
+          'export type QaHiddenObject = _QaWorkerState;',
+          '',
+          '```',
+          '',
+        ].join('\n'),
+      })
+      const run = runGate(root)
+      expect(run.status).toBe(1)
+      expect(run.stdout + run.stderr).toContain('_QaWorkerState')
+    },
+  )
+
+  it(
+    '反例：隐藏对象出现在函数返回位置（四轮独验）退出 1',
+    { timeout: 120000 },
+    () => {
+      const root = writeFixture('internal-fnret-unit', {
+        'packages/adapter-ai-sdk/etc/adapter-ai-sdk.api.md': [
+          '## API Report File for "@agent-harness/adapter-ai-sdk"',
+          '',
+          '```ts',
+          '',
+          '// @public',
+          'export declare function makeWorker(): _QaWorkerState;',
+          '',
+          '```',
+          '',
+        ].join('\n'),
+      })
+      const run = runGate(root)
+      expect(run.status).toBe(1)
+      expect(run.stdout + run.stderr).toContain('_QaWorkerState')
+    },
+  )
+
+  it(
+    '合法对照：属性类型位置的字符串字面量（四轮独验 acceptance-control 形态）不误报，退出 0',
+    { timeout: 120000 },
+    () => {
+      const root = writeFixture('literal-legal-unit', {
+        'packages/contracts/etc/contracts.api.md': [
+          '## API Report File for "@agent-harness/contracts"',
+          '',
+          '```ts',
+          '',
+          '// @public',
+          'export interface AcceptanceLogicalRequest {',
+          '    // (undocumented)',
+          '    readonly kind: "acceptance-control";',
+          '}',
+          '',
+          '// @public',
+          'export type RequestKind = "acceptance-control" | "dev-probe";',
+          '',
+          '```',
+          '',
+        ].join('\n'),
+      })
+      const run = runGate(root)
+      expect(run.status, `门禁误报：${run.stdout}${run.stderr}`).toBe(0)
+    },
+  )
+
+  it(
     '合法对照：公开类型别名引用公开接口（HarnessAlias → HarnessId）退出 0（悬空检测无误报）',
     { timeout: 120000 },
     () => {
