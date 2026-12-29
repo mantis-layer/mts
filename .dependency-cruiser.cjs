@@ -4,9 +4,11 @@
  * 六条边界规则展开为 9 条 error 规则（反例套件 `tests/a3-forbidden-edges.test.mjs`
  * 逐条验证检出能力；先红后绿 ATDD，无规则时违规漏过为红）。
  *
- * 另有 4 条补充规则堵独验（PR #64 首验）观察到的漏边：
+ * 另有 6 条补充规则堵独验（PR #64 首验与二轮复验）观察到的漏边：
  * - a3-2b / a3-3b：plugin-sdk、presets 的生产面零外部 npm 依赖（§2.2/§2.3
  *   "仅依赖"约束原先只匹配 `packages/` 内部路径，外部包经 node_modules 漏过）。
+ * - a3-2c / a3-3c：plugin-sdk、presets 的生产面禁 Node 内置模块（二轮复验：
+ *   `node:path` 解析为 core 裸名后不经 node_modules，上述外部规则放行）。
  * - a3-7：core `fs` 只允许 workspace-local 依赖（§2.6 本地受控 FS 唯一归属；
  *   `node:fs` 被扫描器解析为 core `fs`，须按 dependencyTypes+裸名双匹配）。
  * - a3-8：全树零循环（§2 DAG 单向；同包内双文件互引也会被 `circular` 捕获）。
@@ -77,6 +79,15 @@ module.exports = {
       to: { path: 'node_modules/' },
     },
     {
+      name: 'a3-2c-plugin-sdk-no-core',
+      severity: 'error',
+      comment:
+        '§2.2 plugin-sdk 仅依赖 contracts —— 生产面禁 Node 内置模块' +
+        '（node:path 等被扫描器解析为 core 裸名，不在 node_modules 路径下）',
+      from: { path: '^packages/plugin-sdk/' + PRODUCTION_SRC },
+      to: { dependencyTypes: ['core'] },
+    },
+    {
       name: 'a3-3-presets-only-plugin-sdk',
       severity: 'error',
       comment: '§2.3 presets 仅依赖 plugin-sdk，零 harness-core 私有依赖',
@@ -93,6 +104,13 @@ module.exports = {
         '§2.3 presets 生产面零外部 npm 依赖（与 a3-2b 同因：外部包经 node_modules 漏过）',
       from: { path: '^packages/presets/' + PRODUCTION_SRC },
       to: { path: 'node_modules/' },
+    },
+    {
+      name: 'a3-3c-presets-no-core',
+      severity: 'error',
+      comment: '§2.3 presets 仅依赖 plugin-sdk —— 生产面禁 Node 内置模块（与 a3-2c 同因）',
+      from: { path: '^packages/presets/' + PRODUCTION_SRC },
+      to: { dependencyTypes: ['core'] },
     },
     {
       name: 'a3-4-core-no-adapter-ws-presets',

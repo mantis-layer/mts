@@ -8,6 +8,7 @@ overrides:
   vite: 6.4.6
   commander: 14.0.3
   watskeburt: 4.2.3
+  human-id: 2.0.1
 
 importers:
 
@@ -985,9 +986,8 @@ packages:
     resolution: {integrity: sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==}
     engines: {node: '>= 0.4'}
 
-  human-id@4.2.2:
-    resolution: {integrity: sha512-Z+8unD6em/MJwyrkWQ2M3wygRGI1+MztbutiNwk1DCuEPXOZRWGjtcMPZYP1exY9iNZMhd7ZOSMQSo9WYtiQRw==}
-    hasBin: true
+  human-id@2.0.1:
+    resolution: {integrity: sha512-XWoYbGsEfBB0mtUHiyihsefgf+s1tNQHj7sX1kgDxUM0IEKk8rcZIPTwUpqDdFIQbkViOLejbc0t8jBzz5jL3w==}
 
   human-signals@2.1.0:
     resolution: {integrity: sha512-B4FFZ6q/T2jhhksgkbEW3HBvWIfDW85snkQgawt07S7J5QXTk6BkNV+0yAeZrM5QpMAdYlocGoljn0sJ/WQkFw==}
@@ -1761,7 +1761,7 @@ snapshots:
     dependencies:
       '@changesets/types': 6.1.0
       fs-extra: 7.0.1
-      human-id: 4.2.2
+      human-id: 2.0.1
       prettier: 2.8.8
 
   '@esbuild/aix-ppc64@0.25.12':
@@ -2502,7 +2502,7 @@ snapshots:
     dependencies:
       function-bind: 1.1.2
 
-  human-id@4.2.2: {}
+  human-id@2.0.1: {}
 
   human-signals@2.1.0: {}
 

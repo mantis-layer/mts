@@ -21,10 +21,10 @@
 
 ## 常用命令
 
-- 安装：`pnpm install`（Node.js `>=22.0.0` 且引擎检查开启（`engine-strict=true`）；`packageManager` 钉住 pnpm `10.34.10`，直接调用 `pnpm` 自动切版。若升级工具链，须复跑 Node 22.0.0 冻结安装自测，防止传递依赖抬高 engines 下限）。
+- 安装：`pnpm install`（Node.js `>=22.0.0` 且引擎检查开启（`engine-strict=true`）；`packageManager` 钉住 pnpm `10.34.10`，直接调用 `pnpm` 自动切版。若升级工具链，须复跑 Node 22.0.0 冻结安装与 test/changeset 自测，防止传递依赖抬高 engines 下限或引入 ESM-only 传递依赖——22.0.0 无 `require(esm)`，此类依赖会以 `ERR_REQUIRE_ESM` 挡住 CLI 启动，当前经 `pnpm-workspace.yaml` overrides 钉 `human-id 2.0.1`（CJS）规避）。
 - 类型检查：`pnpm typecheck`（strict，同时发射声明到 `dist/` 供 api-extractor 消费）。
-- 测试：`pnpm test`（vitest `projects`：各包占位测试 + `tests/a3-forbidden-edges.test.mjs` 依赖门禁反例 + `tests/public-declarations.test.mjs` 声明门禁反例）。
-- 依赖门禁：`pnpm lint:deps`（`.dependency-cruiser.cjs`，§2 六禁边 + 外部依赖/core FS/循环补充规则共 13 条 error 规则；改动依赖或包结构后必须复跑反例套件）。
-- API 基线与声明门禁：`pnpm api-extract`（报告在 `packages/*/etc/*.api.md`；公开面变更须同步更新基线；末尾的 `scripts/check-public-types.mjs` 独立于基线拒绝公开面泄露 `ai`/`@ai-sdk/*` 供应商类型——更新基线不能绕过，可单独跑 `pnpm lint:api`）。
-- 变更集：`pnpm changeset`（全部包 `private: true`）。
+- 测试：`pnpm test`（vitest `projects`：`packages` 项目（各包占位测试）+ `gate` 项目（`tests/` 下 A3 依赖门禁反例、声明门禁单测与端到端、A2 池回归防护）。**根与每个项目都显式 `pool: 'threads'`**——glob 项目不继承根级 pool，而 forks 池在 Node 22.0.0（Windows）触发 `ChildProcess.kill EPERM` 使默认 `pnpm test` 崩溃；`tests/a2-test-entry.test.mjs` 断言测试运行于 worker 线程防回退。已在 22.0.0 与 24 实测原样退出 0）。
+- 依赖门禁：`pnpm lint:deps`（`.dependency-cruiser.cjs`，§2 六禁边 + 外部 npm 依赖/内置模块/core FS/循环补充规则共 15 条 error 规则——plugin-sdk 与 presets 的生产面连 `node:path` 等内置模块也禁（§2.2/§2.3 仅依赖约束）；改动依赖或包结构后必须复跑反例套件）。
+- API 基线与声明门禁：`pnpm api-extract`（报告在 `packages/*/etc/*.api.md`；公开面变更须同步更新基线。各包 api-extractor.json 把 `ae-forgotten-export` 升为 error 且不写进报告（默认 `addToApiReportFile: true` 会绕过 logLevel）——公开面引用未导出的内部类型直接失败；末尾的 `scripts/check-public-types.mjs` 再独立拒绝公开面泄露 `ai` 及其子路径（如 `ai/test`）、`@ai-sdk/*` 供应商类型与报告残留的 `ae-forgotten-export` 警告——更新基线不能绕过，可单独跑 `pnpm lint:api`）。
+- 变更集：`pnpm changeset`（全部包 `private: true`；`--help`/`--version` 已在 22.0.0 与 24 实测可用）。
 - 外部依赖精确锁定版本与官方文档核对记录：[`docs/dependency-locks.md`](docs/dependency-locks.md)。

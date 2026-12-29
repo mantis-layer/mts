@@ -81,6 +81,59 @@ describe('T-API-gate：声明门禁独立于基线拒绝供应商类型', () => 
   )
 
   it(
+    '反例：ai/test 等供应商子路径（即使基线已更新接受）退出 1 并点名子路径',
+    { timeout: 120000 },
+    () => {
+      const root = writeFixture('vendor-subpath-unit', {
+        'packages/adapter-ai-sdk/etc/adapter-ai-sdk.api.md': [
+          '## API Report File for "@agent-harness/adapter-ai-sdk"',
+          '',
+          '```ts',
+          '',
+          "import type { Experimental_MockSpeechTranslationModelV4 } from 'ai/test';",
+          '',
+          '// @public',
+          'export declare const MOCK_MODEL: Experimental_MockSpeechTranslationModelV4 | undefined;',
+          '',
+          '```',
+          '',
+        ].join('\n'),
+      })
+      const run = runGate(root)
+      expect(run.status).toBe(1)
+      expect(run.stdout + run.stderr).toContain('ai/test')
+    },
+  )
+
+  it(
+    '反例：报告含 ae-forgotten-export（内部类型穿透）退出 1',
+    { timeout: 120000 },
+    () => {
+      const root = writeFixture('forgotten-export-unit', {
+        'packages/sdk/etc/sdk.api.md': [
+          '## API Report File for "@agent-harness/sdk"',
+          '',
+          '```ts',
+          '',
+          'Warning: (ae-forgotten-export) Symbol "_QaWorkerState" refers to a child',
+          'of "src/internal.ts", but is not exported from the entry point.',
+          '',
+          '// @public',
+          'export interface PublicHandle {',
+          '    readonly worker: _QaWorkerState;',
+          '}',
+          '',
+          '```',
+          '',
+        ].join('\n'),
+      })
+      const run = runGate(root)
+      expect(run.status).toBe(1)
+      expect(run.stdout + run.stderr).toContain('ae-forgotten-export')
+    },
+  )
+
+  it(
     '反例：@ai-sdk/* 子包类型同样被拒',
     { timeout: 120000 },
     () => {

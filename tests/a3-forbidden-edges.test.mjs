@@ -1,9 +1,10 @@
 // A3 依赖门禁反例套件（P0 · 先红后绿 ATDD）。
 //
 // 目标：证明 `.dependency-cruiser.cjs` 真实检出 `.scd/architecture.md` §2 六条
-// 强制边界的每条禁边（a3-1a…a3-6），外加独验（PR #64 首验）观察到的四个漏边
-// （a3-2b/a3-3b 外部 npm 依赖、a3-7 工作区外 core fs、a3-8 包内/跨包循环），
-// 而不是"规则写了但检不出"的纸面门禁。
+// 强制边界的每条禁边（a3-1a…a3-6），外加独验观察到的六个漏边（首验四条：
+// a3-2b/a3-3b 外部 npm 依赖、a3-7 工作区外 core fs、a3-8 包内/跨包循环；
+// 二轮两条：a3-2c/a3-3c plugin-sdk 与 presets 生产面导入 node:path 被
+// 解析为 core 裸名后放行），而不是"规则写了但检不出"的纸面门禁。
 //
 // 红：无规则文件时（或规则漏检时）本套件在目标断言上精准失败 —— depcruise
 //     正常运行（非环境错误）却报出 0 违规、退出码 0，违规漏过。
@@ -74,6 +75,11 @@ function buildCleanFixture(rootDir) {
     'packages/workspace-local/src/index.ts':
       "import { readFileSync } from 'node:fs'\n" +
       'export const WS_CAN_TOUCH_FS = typeof readFileSync\n',
+    // 合法对照（a3-2c/a3-3c 边界界定）：harness-core 无 core 禁边，
+    // 其生产文件导入 node:path 不构成违规（§2.4 只禁 adapter/ws/presets）。
+    'packages/harness-core/src/index.ts':
+      "import { join } from 'node:path'\n" +
+      'export const CORE_CAN_USE_PATH = typeof join\n',
   })
 }
 
@@ -190,6 +196,17 @@ function buildViolations() {
     external: { 'node_modules/dependency-cruiser': 'node_modules/dependency-cruiser' },
   })
 
+  // §2.2 plugin-sdk 生产面禁 Node 内置模块（二轮独验漏边：node:path 解析为 core path）
+  cases.push({
+    id: 'edge11-plugin-sdk-core-path',
+    rule: 'a3-2c-plugin-sdk-no-core',
+    files: {
+      'packages/plugin-sdk/src/leak-path.ts':
+        "import { join } from 'node:path'\n" +
+        'export const LEAK_PATH = typeof join\n',
+    },
+  })
+
   // §2.3 presets 生产面零外部 npm 依赖（独验漏边：presets → dependency-cruiser）
   cases.push({
     id: 'edge8-presets-external',
@@ -201,6 +218,17 @@ function buildViolations() {
       'packages/plugin-sdk/src/index.ts': 'export const PLUGIN_SDK_CONTRACT_VERSION = "x"\n',
     },
     external: { 'node_modules/dependency-cruiser': 'node_modules/dependency-cruiser' },
+  })
+
+  // §2.3 presets 生产面禁 Node 内置模块（二轮独验漏边：node:path 解析为 core path）
+  cases.push({
+    id: 'edge12-presets-core-path',
+    rule: 'a3-3c-presets-no-core',
+    files: {
+      'packages/presets/src/leak-path.ts':
+        "import { join } from 'node:path'\n" +
+        'export const LEAK_PATH = typeof join\n',
+    },
   })
 
   // §2.6 core fs 仅 workspace-local 可依赖（独验漏边：sdk → node:fs 解析为 core fs）
@@ -287,7 +315,7 @@ afterAll(() => {
   rmSync(fixtureRoot, { recursive: true, force: true })
 })
 
-describe('T-A3-rules：门禁规则文件覆盖 §2 六条禁边 + 4 条补充漏边（13 条 error 规则）', () => {
+describe('T-A3-rules：门禁规则文件覆盖 §2 六条禁边 + 6 条补充漏边（15 条 error 规则）', () => {
   it('规则文件存在且包含全部规则名', () => {
     expect(existsSync(rulesConfig)).toBe(true)
     const text = readFileSync(rulesConfig, 'utf8')
@@ -298,8 +326,10 @@ describe('T-A3-rules：门禁规则文件覆盖 §2 六条禁边 + 4 条补充�
       'a3-1d-contracts-validation-impl',
       'a3-2-plugin-sdk-only-contracts',
       'a3-2b-plugin-sdk-no-external',
+      'a3-2c-plugin-sdk-no-core',
       'a3-3-presets-only-plugin-sdk',
       'a3-3b-presets-no-external',
+      'a3-3c-presets-no-core',
       'a3-4-core-no-adapter-ws-presets',
       'a3-5-only-adapter-imports-ai',
       'a3-6-only-ws-imports-memfs',
