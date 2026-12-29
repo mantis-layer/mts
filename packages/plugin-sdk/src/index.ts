@@ -207,6 +207,53 @@ function hasUniqueItems(value: readonly string[]): boolean {
   return new Set(value).size === value.length
 }
 
+// ---- Schema 外字段（additionalProperties: false）同形检查（acceptance-270） ----
+// 权威 plugin-manifest.schema.json 各层对象均声明 additionalProperties: false；
+// 带闭包（如 execute）等 schema 外字段的对象不得被构造器接受，也不得通过校验。
+
+const MANIFEST_KEYS = [
+  'schemaVersion',
+  'id',
+  'version',
+  'entry',
+  'stability',
+  'runtime',
+  'contributions',
+  'requires',
+  'optional',
+  'conflictsWith',
+  'orderConstraints',
+  'declaredPermissions',
+] as const
+const RUNTIME_KEYS = ['node', 'moduleFormat', 'requiresDurability'] as const
+const CONTRIBUTION_KEYS = [
+  'id',
+  'kind',
+  'contractVersion',
+  'capabilities',
+  'selectionMode',
+] as const
+const DEPENDENCY_KEYS = ['capability', 'minContractVersion', 'guarantees'] as const
+const ORDER_CONSTRAINT_KEYS = ['before', 'after'] as const
+const CONTRIBUTION_INPUT_KEYS = ['id', 'contractVersion', 'capabilities', 'selectionMode'] as const
+
+function checkUnknownKeys(
+  collector: IssueCollector,
+  record: Record<string, unknown>,
+  knownKeys: readonly string[],
+  path: string,
+): void {
+  for (const key of Object.keys(record)) {
+    if (!knownKeys.includes(key)) {
+      collector.add(
+        'invalid_manifest',
+        path === '' ? key : `${path}.${key}`,
+        `字段不在 Schema 允许集合内（additionalProperties: false）：${key}`,
+      )
+    }
+  }
+}
+
 function validateDependencyList(
   collector: IssueCollector,
   value: unknown,
@@ -222,6 +269,7 @@ function validateDependencyList(
       collector.add('invalid_manifest', dependencyPath, '必须是对象')
       return
     }
+    checkUnknownKeys(collector, dependency, DEPENDENCY_KEYS, dependencyPath)
     if (!isNonEmptyString(dependency.capability)) {
       collector.add(
         'invalid_manifest',
@@ -261,7 +309,9 @@ function validateDependencyList(
 
 /**
  * 基础结构校验：与 `contracts/plugin-manifest.schema.json` 同形的必填/枚举/
- * 模式/唯一性检查。不做资格、互斥、顺序或能力预检（FR-004 归宿主预检）。
+ * 模式/唯一性/**schema 外字段（additionalProperties: false）**检查——含闭包等
+ * 可执行值的非法 Manifest 必须被拒绝（acceptance-270）。不做资格、互斥、顺序
+ * 或能力预检（FR-004 归宿主预检）。
  *
  * @public
  */
@@ -272,6 +322,8 @@ export function validatePluginManifest(value: unknown): ManifestValidation {
     collector.add('invalid_input', '$', 'Manifest 必须是对象')
     return { ok: false, issues: collector.issues }
   }
+
+  checkUnknownKeys(collector, value, MANIFEST_KEYS, '')
 
   if (
     value.schemaVersion !== undefined &&
@@ -306,6 +358,7 @@ export function validatePluginManifest(value: unknown): ManifestValidation {
   if (!isRecord(value.runtime)) {
     collector.add('invalid_manifest', 'runtime', '必须是对象')
   } else {
+    checkUnknownKeys(collector, value.runtime, RUNTIME_KEYS, 'runtime')
     if (!isNonEmptyString(value.runtime.node)) {
       collector.add('invalid_manifest', 'runtime.node', '必须是长度 ≥1 的字符串')
     }
@@ -338,6 +391,7 @@ export function validatePluginManifest(value: unknown): ManifestValidation {
         collector.add('invalid_manifest', contributionPath, '必须是对象')
         return
       }
+      checkUnknownKeys(collector, contribution, CONTRIBUTION_KEYS, contributionPath)
       if (!isNonEmptyString(contribution.id)) {
         collector.add(
           'invalid_manifest',
@@ -423,6 +477,7 @@ export function validatePluginManifest(value: unknown): ManifestValidation {
           collector.add('invalid_manifest', constraintPath, '必须是对象')
           return
         }
+        checkUnknownKeys(collector, constraint, ORDER_CONSTRAINT_KEYS, constraintPath)
         if (!isNonEmptyString(constraint.before)) {
           collector.add(
             'invalid_manifest',
@@ -471,16 +526,75 @@ function deepFreeze<T>(value: T): T {
   return value
 }
 
+/** 投影构造：只保留 Schema 已知字段并复制数组，产出与调用方对象零共享的全新结构。 */
+function projectContribution(contribution: PluginContribution): PluginContribution {
+  return {
+    id: contribution.id,
+    kind: contribution.kind,
+    contractVersion: contribution.contractVersion,
+    capabilities: [...contribution.capabilities],
+    ...(contribution.selectionMode !== undefined
+      ? { selectionMode: contribution.selectionMode }
+      : {}),
+  }
+}
+
+function projectDependency(dependency: PluginDependency): PluginDependency {
+  return {
+    capability: dependency.capability,
+    ...(dependency.minContractVersion !== undefined
+      ? { minContractVersion: dependency.minContractVersion }
+      : {}),
+    ...(dependency.guarantees !== undefined
+      ? { guarantees: [...dependency.guarantees] }
+      : {}),
+  }
+}
+
+function projectOrderConstraint(
+  constraint: PluginOrderConstraint,
+): PluginOrderConstraint {
+  return { before: constraint.before, after: constraint.after }
+}
+
 /**
- * 纯声明 Manifest 构造器：注入 `schemaVersion`（`CONTRACTS_SCHEMA_VERSION`）与
- * Schema 缺省值（`stability: "S2"`、`runtime.moduleFormat: "esm"`、
- * `runtime.requiresDurability: ["in-memory"]`、空数组默认项），经基础结构校验后
- * 返回深度冻结的 Manifest；非法输入抛 {@link PluginManifestError}。
+ * 纯声明 Manifest 构造器（acceptance-270 边界）：先按权威 Schema 同形校验
+ * **调用方原始输入**（含 `additionalProperties: false`——带 `execute` 闭包等
+ * schema 外字段直接拒绝，不静默丢弃、不执行闭包、不冻结调用方对象），再注入
+ * `schemaVersion`（`CONTRACTS_SCHEMA_VERSION`）与 Schema 缺省值
+ * （`stability: "S2"`、`runtime.moduleFormat: "esm"`、
+ * `runtime.requiresDurability: ["in-memory"]`、空数组默认项），最后**投影构造**
+ * 全新纯声明对象并深度冻结——返回值与调用方传入的任何对象零共享。非法输入抛
+ * {@link PluginManifestError}。
  *
  * @public
  */
 export function definePlugin(input: DefinePluginInput): PluginManifest {
-  const candidate = {
+  const probe = {
+    schemaVersion: CONTRACTS_SCHEMA_VERSION,
+    id: input.id,
+    version: input.version,
+    entry: input.entry,
+    stability: input.stability,
+    runtime: {
+      ...input.runtime,
+      moduleFormat: input.runtime.moduleFormat ?? 'esm',
+      requiresDurability: input.runtime.requiresDurability ?? ['in-memory'],
+    },
+    contributions: input.contributions,
+    requires: input.requires,
+    optional: input.optional,
+    conflictsWith: input.conflictsWith,
+    orderConstraints: input.orderConstraints,
+    declaredPermissions: input.declaredPermissions,
+  }
+
+  const validation = validatePluginManifest(probe)
+  if (!validation.ok) {
+    throw new PluginManifestError(validation.issues)
+  }
+
+  const manifest: PluginManifest = {
     schemaVersion: CONTRACTS_SCHEMA_VERSION,
     id: input.id,
     version: input.version,
@@ -489,21 +603,16 @@ export function definePlugin(input: DefinePluginInput): PluginManifest {
     runtime: {
       node: input.runtime.node,
       moduleFormat: input.runtime.moduleFormat ?? 'esm',
-      requiresDurability: input.runtime.requiresDurability ?? ['in-memory'],
+      requiresDurability: [...(input.runtime.requiresDurability ?? ['in-memory'])],
     },
-    contributions: [...input.contributions],
-    requires: [...(input.requires ?? [])],
-    optional: [...(input.optional ?? [])],
+    contributions: input.contributions.map(projectContribution),
+    requires: (input.requires ?? []).map(projectDependency),
+    optional: (input.optional ?? []).map(projectDependency),
     conflictsWith: [...(input.conflictsWith ?? [])],
-    orderConstraints: [...(input.orderConstraints ?? [])],
+    orderConstraints: (input.orderConstraints ?? []).map(projectOrderConstraint),
     declaredPermissions: [...(input.declaredPermissions ?? [])],
   }
-
-  const validation = validatePluginManifest(candidate)
-  if (!validation.ok) {
-    throw new PluginManifestError(validation.issues)
-  }
-  return deepFreeze(validation.manifest)
+  return deepFreeze(manifest)
 }
 
 function defineContribution(
@@ -511,6 +620,15 @@ function defineContribution(
   defaultSelectionMode: SelectionMode,
   input: DefineContributionInput,
 ): PluginContribution {
+  const collector = new IssueCollector()
+  if (!isRecord(input)) {
+    collector.add('invalid_input', '$', '贡献声明必须是对象')
+  } else {
+    checkUnknownKeys(collector, input, CONTRIBUTION_INPUT_KEYS, '')
+  }
+  if (collector.issues.length > 0) {
+    throw new PluginManifestError(collector.issues)
+  }
   return {
     id: input.id,
     kind,

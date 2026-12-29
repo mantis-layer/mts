@@ -136,6 +136,106 @@ describe('@agent-harness/plugin-sdk definePlugin 纯声明构造', () => {
   })
 })
 
+describe('@agent-harness/plugin-sdk 纯声明边界（acceptance-270 返修回归）', () => {
+  const INPUT = {
+    id: 'independent-plugin',
+    version: '0.1.3',
+    entry: './dist/index.js',
+    runtime: { node: '>=22.0.0' },
+  }
+
+  it('对照：合法 defineLoop 贡献构造的 Manifest 自校验通过且不冻结调用方对象', () => {
+    const callerContribution = defineLoop({
+      id: 'loop',
+      contractVersion: '1.0.0',
+      capabilities: ['loop.x'],
+    })
+    const manifest = definePlugin({ ...INPUT, contributions: [callerContribution] })
+    expect(validatePluginManifest(manifest)).toEqual({ ok: true, manifest })
+    expect(manifest.contributions[0]).not.toBe(callerContribution)
+    expect(Object.isFrozen(callerContribution)).toBe(false)
+    expect(Object.isFrozen(callerContribution.capabilities)).toBe(false)
+    expect(Object.isFrozen(manifest)).toBe(true)
+  })
+
+  it('反例：带 execute 闭包的结构子类型被构造器拒绝且闭包不执行、调用方对象不被冻结', () => {
+    let executed = false
+    const unsupported = {
+      ...defineLoop({ id: 'closure-loop', contractVersion: '1.0.0' }),
+      execute: () => {
+        executed = true
+        return 42
+      },
+    }
+    let caught: PluginManifestError | undefined
+    try {
+      definePlugin({ ...INPUT, contributions: [unsupported as PluginContribution] })
+    } catch (error) {
+      expect(error).toBeInstanceOf(PluginManifestError)
+      caught = error as PluginManifestError
+    }
+    expect(caught).toBeDefined()
+    expect(
+      caught?.issues.some(
+        (issue) =>
+          issue.path === 'contributions[0].execute' && issue.code === 'invalid_manifest',
+      ),
+    ).toBe(true)
+    expect(executed).toBe(false)
+    expect(Object.isFrozen(unsupported)).toBe(false)
+  })
+
+  it('反例：validatePluginManifest 直接拒绝含 schema 外字段的 Manifest（不得 ok:true）', () => {
+    const unsupported = {
+      ...defineLoop({ id: 'closure-loop', contractVersion: '1.0.0' }),
+      execute: () => 42,
+    }
+    const result = validatePluginManifest({
+      ...INPUT,
+      schemaVersion: '1.0.0',
+      contributions: [unsupported],
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(
+        result.issues.some(
+          (issue) => issue.path === 'contributions[0].execute' && issue.code === 'invalid_manifest',
+        ),
+      ).toBe(true)
+    }
+  })
+
+  it('反例：顶层/runtime/依赖/orderConstraint 的 schema 外字段同样被拒', () => {
+    const manifest = validatePluginManifest({
+      ...INPUT,
+      schemaVersion: '1.0.0',
+      runtime: { ...INPUT.runtime, pool: 4 },
+      contributions: [defineLoop({ id: 'loop', contractVersion: '1.0.0' })],
+      requires: [{ capability: 'workspace.read', priority: 1 }],
+      orderConstraints: [{ before: 'a', after: 'b', weight: 2 }],
+      declaredPermissions: ['workspace:read'],
+      extraTopLevel: true,
+    })
+    expect(manifest.ok).toBe(false)
+    if (!manifest.ok) {
+      const paths = manifest.issues.map((issue) => issue.path)
+      expect(paths).toContain('extraTopLevel')
+      expect(paths).toContain('runtime.pool')
+      expect(paths).toContain('requires[0].priority')
+      expect(paths).toContain('orderConstraints[0].weight')
+    }
+  })
+
+  it('反例：defineTool 等贡献构造器拒绝 schema 外输入字段（不静默丢弃）', () => {
+    const sneaky = {
+      id: 'closure-tool',
+      contractVersion: '1.0.0',
+      execute: () => 42,
+    }
+    expect(() => defineTool(sneaky as never)).toThrow(PluginManifestError)
+  })
+})
+
 describe('@agent-harness/plugin-sdk validatePluginManifest 基础校验', () => {
   it('接受合法 Manifest', () => {
     const result = validatePluginManifest(definePlugin({ ...VALID_INPUT }))
