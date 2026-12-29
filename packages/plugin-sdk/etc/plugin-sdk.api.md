@@ -4,12 +4,269 @@
 
 ```ts
 
+import { Actor } from '@agent-harness/contracts';
+import { AgentDefinition } from '@agent-harness/contracts';
+import { AgentInstance } from '@agent-harness/contracts';
+import { ApprovalScope } from '@agent-harness/contracts';
+import { ApprovalStatus } from '@agent-harness/contracts';
+import { Artifact } from '@agent-harness/contracts';
+import { BindingSnapshot } from '@agent-harness/contracts';
+import { BoundApproval } from '@agent-harness/contracts';
+import { BoundResourceTarget } from '@agent-harness/contracts';
+import { CompactionProposal } from '@agent-harness/contracts';
 import { CONTRACTS_SCHEMA_VERSION } from '@agent-harness/contracts';
+import { ContributionKind } from '@agent-harness/contracts';
+import { CoveredRange } from '@agent-harness/contracts';
+import { FinishReason } from '@agent-harness/contracts';
+import { HarnessEntity } from '@agent-harness/contracts';
+import { HarnessEntityKind } from '@agent-harness/contracts';
+import { HarnessError } from '@agent-harness/contracts';
+import { HarnessErrorCode } from '@agent-harness/contracts';
+import { LogicalContentBlock } from '@agent-harness/contracts';
+import { LogicalTextBlock } from '@agent-harness/contracts';
+import { LogicalToolCallBlock } from '@agent-harness/contracts';
+import { LogicalToolResultBlock } from '@agent-harness/contracts';
+import { Operation } from '@agent-harness/contracts';
+import { OperationEffectState } from '@agent-harness/contracts';
+import { OperationRecord } from '@agent-harness/contracts';
+import { PendingApproval } from '@agent-harness/contracts';
+import { PermissionApproval } from '@agent-harness/contracts';
+import { PermissionApprovalBase } from '@agent-harness/contracts';
+import { PermissionDecision } from '@agent-harness/contracts';
+import { PermissionReasonCode } from '@agent-harness/contracts';
+import { PluginContribution } from '@agent-harness/contracts';
+import { PluginDependency } from '@agent-harness/contracts';
+import { PluginDurability } from '@agent-harness/contracts';
+import { PluginManifest } from '@agent-harness/contracts';
+import { PluginOrderConstraint } from '@agent-harness/contracts';
+import { PluginRuntime } from '@agent-harness/contracts';
+import { PluginStability } from '@agent-harness/contracts';
+import { Principal } from '@agent-harness/contracts';
+import { ProtectedObligations } from '@agent-harness/contracts';
+import { ResourceTarget } from '@agent-harness/contracts';
+import { Run } from '@agent-harness/contracts';
+import { RunBase } from '@agent-harness/contracts';
+import { RunDurability } from '@agent-harness/contracts';
+import { RunSnapshot } from '@agent-harness/contracts';
+import { RunSnapshotBase } from '@agent-harness/contracts';
+import { RunState } from '@agent-harness/contracts';
+import { SelectionMode } from '@agent-harness/contracts';
+import { Session } from '@agent-harness/contracts';
+import { Step } from '@agent-harness/contracts';
+import { StrategyState } from '@agent-harness/contracts';
+import { TerminalReason } from '@agent-harness/contracts';
+import { TerminalRunState } from '@agent-harness/contracts';
+import { ToolCallStatus } from '@agent-harness/contracts';
+import { UserConstraint } from '@agent-harness/contracts';
+import { WaitingReason } from '@agent-harness/contracts';
+import { WorkspaceBaseline } from '@agent-harness/contracts';
+
+export { Actor }
+
+export { AgentDefinition }
+
+export { AgentInstance }
+
+export { ApprovalScope }
+
+export { ApprovalStatus }
+
+export { Artifact }
+
+export { BindingSnapshot }
+
+export { BoundApproval }
+
+export { BoundResourceTarget }
+
+export { CompactionProposal }
 
 export { CONTRACTS_SCHEMA_VERSION }
 
+export { ContributionKind }
+
+export { CoveredRange }
+
 // @public
-export const PLUGIN_SDK_CONTRACT_VERSION: "0.1.0";
+export function defineCompaction(input: DefineContributionInput): PluginContribution;
+
+// @public
+export interface DefineContributionInput {
+    // (undocumented)
+    readonly capabilities?: readonly string[];
+    // (undocumented)
+    readonly contractVersion: string;
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly selectionMode?: SelectionMode;
+}
+
+// @public
+export function defineLoop(input: DefineContributionInput): PluginContribution;
+
+// @public
+export function definePlugin(input: DefinePluginInput): PluginManifest;
+
+// @public
+export interface DefinePluginInput {
+    // (undocumented)
+    readonly conflictsWith?: readonly string[];
+    // (undocumented)
+    readonly contributions: readonly PluginContribution[];
+    // (undocumented)
+    readonly declaredPermissions?: readonly string[];
+    // (undocumented)
+    readonly entry: string;
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly optional?: readonly PluginDependency[];
+    // (undocumented)
+    readonly orderConstraints?: readonly PluginOrderConstraint[];
+    // (undocumented)
+    readonly requires?: readonly PluginDependency[];
+    // (undocumented)
+    readonly runtime: DefinePluginRuntimeInput;
+    // (undocumented)
+    readonly stability?: PluginStability;
+    // (undocumented)
+    readonly version: string;
+}
+
+// @public
+export interface DefinePluginRuntimeInput {
+    // (undocumented)
+    readonly moduleFormat?: 'esm';
+    // (undocumented)
+    readonly node: string;
+    // (undocumented)
+    readonly requiresDurability?: readonly PluginDurability[];
+}
+
+// @public
+export function defineTool(input: DefineContributionInput): PluginContribution;
+
+export { FinishReason }
+
+export { HarnessEntity }
+
+export { HarnessEntityKind }
+
+export { HarnessError }
+
+export { HarnessErrorCode }
+
+export { LogicalContentBlock }
+
+export { LogicalTextBlock }
+
+export { LogicalToolCallBlock }
+
+export { LogicalToolResultBlock }
+
+// @public
+export interface ManifestIssue {
+    // (undocumented)
+    readonly code: ManifestIssueCode;
+    // (undocumented)
+    readonly message: string;
+    // (undocumented)
+    readonly path: string;
+}
+
+// @public
+export type ManifestIssueCode = 'invalid_input' | 'invalid_manifest';
+
+// @public
+export type ManifestValidation = {
+    readonly ok: true;
+    readonly manifest: PluginManifest;
+} | {
+    readonly ok: false;
+    readonly issues: readonly ManifestIssue[];
+};
+
+export { Operation }
+
+export { OperationEffectState }
+
+export { OperationRecord }
+
+export { PendingApproval }
+
+export { PermissionApproval }
+
+export { PermissionApprovalBase }
+
+export { PermissionDecision }
+
+export { PermissionReasonCode }
+
+// @public
+export const PLUGIN_SDK_CONTRACT_VERSION: "1.0.0";
+
+export { PluginContribution }
+
+export { PluginDependency }
+
+export { PluginDurability }
+
+export { PluginManifest }
+
+// @public
+export class PluginManifestError extends Error {
+    constructor(issues: readonly ManifestIssue[], message?: string);
+    // (undocumented)
+    readonly issues: readonly ManifestIssue[];
+}
+
+export { PluginOrderConstraint }
+
+export { PluginRuntime }
+
+export { PluginStability }
+
+export { Principal }
+
+export { ProtectedObligations }
+
+export { ResourceTarget }
+
+export { Run }
+
+export { RunBase }
+
+export { RunDurability }
+
+export { RunSnapshot }
+
+export { RunSnapshotBase }
+
+export { RunState }
+
+export { SelectionMode }
+
+export { Session }
+
+export { Step }
+
+export { StrategyState }
+
+export { TerminalReason }
+
+export { TerminalRunState }
+
+export { ToolCallStatus }
+
+export { UserConstraint }
+
+// @public
+export function validatePluginManifest(value: unknown): ManifestValidation;
+
+export { WaitingReason }
+
+export { WorkspaceBaseline }
 
 // (No @packageDocumentation comment for this package)
 

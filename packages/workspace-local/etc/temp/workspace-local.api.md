@@ -13,7 +13,7 @@ export { CONTRACTS_SCHEMA_VERSION }
 export const createMemFsVolume: () => Volume;
 
 // @public
-export const WORKSPACE_LOCAL_SCHEMA_VERSION: "0.1.0";
+export const WORKSPACE_LOCAL_SCHEMA_VERSION: "1.0.0";
 
 // (No @packageDocumentation comment for this package)
 
