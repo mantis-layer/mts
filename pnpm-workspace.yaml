@@ -1,0 +1,18 @@
+packages:
+  - packages/*
+
+# Node >=22.0.0 下限兼容（A2，architecture §1）：工具链传递依赖在新版里
+# 抬高了 engines 下限或改用了 ESM-only 发行版，在 `.npmrc engine-strict=true`
+# 与 22.0.0（无 require(esm)）下会把冻结安装或 CLI 启动挡成
+# ERR_PNPM_UNSUPPORTED_ENGINE / ERR_REQUIRE_ESM。这里钉住仍支持 22.0.0 的版本：
+# - vite 6.4.6（vitest 4.1.12 声明 ^6||^7||^8，取 6 线；8 线要求 >=22.12）
+# - commander 14.0.3（dependency-cruiser 18.9.1 声明 15.1.0，CLI 解析 API 兼容；15 线要求 >=22.12）
+# - watskeburt 4.2.3（dependency-cruiser 18.9.1 声明 6.0.0，仅用于 --cache 文件日期；6 线要求 >=22.13）
+# - human-id 2.0.1（@changesets/write 0.4.0 声明 ^4.1.1，4 线为 ESM-only；
+#   2.0.1 为带 __esModule/default 的 CJS，write 的 _interopDefault 调 default({separator,capitalize}) 兼容）
+# 每次升级工具链须复跑 Node 22.0.0 冻结安装与 changeset/test 自测（见 docs/dependency-locks.md）。
+overrides:
+  vite: 6.4.6
+  commander: 14.0.3
+  watskeburt: 4.2.3
+  human-id: 2.0.1
