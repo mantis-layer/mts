@@ -7,6 +7,13 @@
  * 契约类型透传：外部插件经本包获得 `@agent-harness/contracts` 全部公共类型，
  * 唯一例外是 `StandardSchemaV1` —— 架构 §1 规定该纯类型协议仅由 `contracts`
  * 依赖并再导出，不得穿透其他包（插件侧如需该协议可自行添加纯类型依赖）。
+ *
+ * 清单数组统一处理（acceptance-270 三轮）：权威 Schema 覆盖的全部清单数组
+ * （contributions 及项内 capabilities、requires/optional 及项内 guarantees、
+ * conflictsWith、orderConstraints、declaredPermissions、runtime.requiresDurability）
+ * 走同一条「稠密捕获（逐项单次读取）→ 校验快照 → 快照即输出」路径——稀疏
+ * 数组（索引空洞）在构造与直接校验两侧都被拒绝，校验与输出永不重读调用方
+ * 数组，`forEach`/`map` 跳空洞的旁路不再存在。
  */
 
 import {
@@ -177,6 +184,9 @@ const SELECTION_MODES: readonly SelectionMode[] = ['single', 'multi', 'pipeline'
 const STABILITIES: readonly PluginStability[] = ['S1', 'S2']
 const DURABILITIES: readonly PluginDurability[] = ['in-memory', 'durable']
 
+const SPARSE_HOLE_MESSAGE =
+  '数组含空洞（稀疏数组）；JSON 序列化为 null 后被权威 Schema 拒绝'
+
 class IssueCollector {
   readonly #issues: ManifestIssue[] = []
 
@@ -195,16 +205,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return (
-    Array.isArray(value) && value.every((item) => typeof item === 'string')
-  )
-}
-
-function hasUniqueItems(value: readonly string[]): boolean {
-  return new Set(value).size === value.length
 }
 
 // ---- Schema 外字段（additionalProperties: false）同形检查（acceptance-270） ----
@@ -268,7 +268,126 @@ function checkUnknownKeys(
   }
 }
 
-function validateDependencyList(
+/** 稠密清单检查辅助（acceptance-270 三轮）：`forEach`/`map`/`every`/`some` 都会
+ * 跳过索引空洞，稀疏数组会旁路逐项校验；本遍历用 `index in list` 做存在性
+ * 检查（不求值元素 accessor），每个元素恰好读取一次后交给检查回调。 */
+function forEachDenseItem(
+  collector: IssueCollector,
+  list: readonly unknown[],
+  path: string,
+  checkItem: (item: unknown, itemPath: string) => void,
+): void {
+  for (let index = 0; index < list.length; index += 1) {
+    if (!(index in list)) {
+      collector.add('invalid_manifest', `${path}[${index}]`, SPARSE_HOLE_MESSAGE)
+      continue
+    }
+    checkItem(list[index], `${path}[${index}]`)
+  }
+}
+
+/** 稠密字符串清单检查：全部为字符串且满足 `isValid` 时通过；空洞逐索引报告，
+ * 内容问题按清单级路径报告（与既有问题路径兼容）。每项恰好读取一次。 */
+function checkStringList(
+  collector: IssueCollector,
+  value: unknown,
+  path: string,
+  notStringMessage: string,
+  invalidMessage: string,
+  isValid: (item: string) => boolean,
+): void {
+  if (!Array.isArray(value)) {
+    collector.add('invalid_manifest', path, notStringMessage)
+    return
+  }
+  let allStrings = true
+  let allValid = true
+  forEachDenseItem(collector, value, path, (item) => {
+    if (typeof item !== 'string') {
+      allStrings = false
+      return
+    }
+    if (!isValid(item)) allValid = false
+  })
+  if (!allStrings) {
+    collector.add('invalid_manifest', path, notStringMessage)
+  } else if (!allValid) {
+    collector.add('invalid_manifest', path, invalidMessage)
+  }
+}
+
+/** 稠密唯一性字符串清单检查（uniqueItems）：非空字符串 + 去重一次完成。 */
+function checkUniqueStringList(
+  collector: IssueCollector,
+  value: unknown,
+  path: string,
+  arrayMessage: string,
+  uniqueMessage: string,
+): void {
+  if (!Array.isArray(value)) {
+    collector.add('invalid_manifest', path, arrayMessage)
+    return
+  }
+  const seen = new Set<string>()
+  let allNonEmptyStrings = true
+  let unique = true
+  forEachDenseItem(collector, value, path, (item) => {
+    if (!isNonEmptyString(item)) {
+      allNonEmptyStrings = false
+      return
+    }
+    if (seen.has(item)) unique = false
+    else seen.add(item)
+  })
+  if (!allNonEmptyStrings) {
+    collector.add('invalid_manifest', path, arrayMessage)
+  } else if (!unique) {
+    collector.add('invalid_manifest', path, uniqueMessage)
+  }
+}
+
+function checkDependencyItem(
+  collector: IssueCollector,
+  dependency: unknown,
+  dependencyPath: string,
+): void {
+  if (!isRecord(dependency)) {
+    collector.add('invalid_manifest', dependencyPath, '必须是对象')
+    return
+  }
+  checkUnknownKeys(collector, dependency, DEPENDENCY_KEYS, dependencyPath)
+  if (!isNonEmptyString(dependency.capability)) {
+    collector.add(
+      'invalid_manifest',
+      `${dependencyPath}.capability`,
+      '必须是长度 ≥1 的字符串',
+    )
+  }
+  const minContractVersion = dependency.minContractVersion
+  if (
+    minContractVersion !== undefined &&
+    (typeof minContractVersion !== 'string' ||
+      !STRICT_SEMVER_PATTERN.test(minContractVersion))
+  ) {
+    collector.add(
+      'invalid_manifest',
+      `${dependencyPath}.minContractVersion`,
+      '必须匹配 ^[0-9]+\\.[0-9]+\\.[0-9]+$',
+    )
+  }
+  const guarantees = dependency.guarantees
+  if (guarantees !== undefined) {
+    checkUniqueStringList(
+      collector,
+      guarantees,
+      `${dependencyPath}.guarantees`,
+      '必须是长度 ≥1 的字符串数组',
+      '元素必须唯一（uniqueItems）',
+    )
+  }
+}
+
+function checkDependencyList(
   collector: IssueCollector,
   value: unknown,
   path: string,
@@ -277,55 +396,75 @@ function validateDependencyList(
     collector.add('invalid_manifest', path, '必须是数组')
     return
   }
-  value.forEach((dependency, index) => {
-    const dependencyPath = `${path}[${index}]`
-    if (!isRecord(dependency)) {
-      collector.add('invalid_manifest', dependencyPath, '必须是对象')
-      return
-    }
-    checkUnknownKeys(collector, dependency, DEPENDENCY_KEYS, dependencyPath)
-    if (!isNonEmptyString(dependency.capability)) {
-      collector.add(
-        'invalid_manifest',
-        `${dependencyPath}.capability`,
-        '必须是长度 ≥1 的字符串',
-      )
-    }
-    if (
-      dependency.minContractVersion !== undefined &&
-      (typeof dependency.minContractVersion !== 'string' ||
-        !STRICT_SEMVER_PATTERN.test(dependency.minContractVersion))
-      ) {
-      collector.add(
-        'invalid_manifest',
-        `${dependencyPath}.minContractVersion`,
-        '必须匹配 ^[0-9]+\\.[0-9]+\\.[0-9]+$',
-      )
-    }
-    const guarantees = dependency.guarantees
-    if (guarantees !== undefined) {
-      if (!isStringArray(guarantees) || guarantees.some((g) => g.length === 0)) {
-        collector.add(
-          'invalid_manifest',
-          `${dependencyPath}.guarantees`,
-          '必须是长度 ≥1 的字符串数组',
-        )
-      } else if (!hasUniqueItems(guarantees)) {
-        collector.add(
-          'invalid_manifest',
-          `${dependencyPath}.guarantees`,
-          '元素必须唯一（uniqueItems）',
-        )
-      }
-    }
-  })
+  forEachDenseItem(collector, value, path, (item, itemPath) =>
+    checkDependencyItem(collector, item, itemPath),
+  )
+}
+
+function checkContributionItem(
+  collector: IssueCollector,
+  contribution: unknown,
+  contributionPath: string,
+): void {
+  if (!isRecord(contribution)) {
+    collector.add('invalid_manifest', contributionPath, '必须是对象')
+    return
+  }
+  checkUnknownKeys(collector, contribution, CONTRIBUTION_KEYS, contributionPath)
+  if (!isNonEmptyString(contribution.id)) {
+    collector.add(
+      'invalid_manifest',
+      `${contributionPath}.id`,
+      '必须是长度 ≥1 的字符串',
+    )
+  }
+  const kind = contribution.kind
+  if (typeof kind !== 'string' || !CONTRIBUTION_KINDS.includes(kind as ContributionKind)) {
+    collector.add(
+      'invalid_manifest',
+      `${contributionPath}.kind`,
+      `必须是 ${CONTRIBUTION_KINDS.join(' | ')} 之一`,
+    )
+  }
+  const contractVersion = contribution.contractVersion
+  if (
+    typeof contractVersion !== 'string' ||
+    !STRICT_SEMVER_PATTERN.test(contractVersion)
+  ) {
+    collector.add(
+      'invalid_manifest',
+      `${contributionPath}.contractVersion`,
+      '必须匹配 ^[0-9]+\\.[0-9]+\\.[0-9]+$',
+    )
+  }
+  checkUniqueStringList(
+    collector,
+    contribution.capabilities,
+    `${contributionPath}.capabilities`,
+    '必须是长度 ≥1 的字符串数组',
+    '元素必须唯一（uniqueItems）',
+  )
+  const selectionMode = contribution.selectionMode
+  if (
+    selectionMode !== undefined &&
+    (typeof selectionMode !== 'string' ||
+      !SELECTION_MODES.includes(selectionMode as SelectionMode))
+  ) {
+    collector.add(
+      'invalid_manifest',
+      `${contributionPath}.selectionMode`,
+      `必须是 ${SELECTION_MODES.join(' | ')} 之一`,
+    )
+  }
 }
 
 /**
  * 基础结构校验：与 `contracts/plugin-manifest.schema.json` 同形的必填/枚举/
- * 模式/唯一性/**schema 外字段（additionalProperties: false）**检查——含闭包等
- * 可执行值的非法 Manifest 必须被拒绝（acceptance-270）。不做资格、互斥、顺序
- * 或能力预检（FR-004 归宿主预检）。
+ * 模式/唯一性/**schema 外字段（additionalProperties: false）**与**清单稠密性**
+ * 检查——含闭包等可执行值或索引空洞的非法 Manifest 必须被拒绝
+ * （acceptance-270 一/三轮）。所有顶层与清单字段各读取一次（局部固化），
+ * 不受调用方 accessor 多读变值影响。不做资格、互斥、顺序或能力预检
+ * （FR-004 归宿主预检）。
  *
  * @public
  */
@@ -337,172 +476,119 @@ export function validatePluginManifest(value: unknown): ManifestValidation {
     return { ok: false, issues: collector.issues }
   }
 
+  // 一次性读取全部顶层字段（各恰好一次），后续检查只用局部值。
+  const schemaVersion = value.schemaVersion
+  const id = value.id
+  const version = value.version
+  const entry = value.entry
+  const stability = value.stability
+  const runtime = value.runtime
+  const contributions = value.contributions
+  const requires = value.requires
+  const optional = value.optional
+  const conflictsWith = value.conflictsWith
+  const orderConstraints = value.orderConstraints
+  const declaredPermissions = value.declaredPermissions
+
   checkUnknownKeys(collector, value, MANIFEST_KEYS, '')
 
-  if (
-    value.schemaVersion !== undefined &&
-    value.schemaVersion !== CONTRACTS_SCHEMA_VERSION
-  ) {
+  if (schemaVersion === undefined) {
+    collector.add('invalid_manifest', 'schemaVersion', '必填（definePlugin 会注入）')
+  } else if (schemaVersion !== CONTRACTS_SCHEMA_VERSION) {
     collector.add(
       'invalid_manifest',
       'schemaVersion',
       `必须是 "${CONTRACTS_SCHEMA_VERSION}"`,
     )
-  } else if (value.schemaVersion === undefined) {
-    collector.add('invalid_manifest', 'schemaVersion', '必填（definePlugin 会注入）')
   }
 
-  if (typeof value.id !== 'string' || !PLUGIN_ID_PATTERN.test(value.id)) {
+  if (typeof id !== 'string' || !PLUGIN_ID_PATTERN.test(id)) {
     collector.add('invalid_manifest', 'id', '必须匹配 ^(@[a-z0-9-]+/)?[a-z0-9-]+$')
   }
-  if (typeof value.version !== 'string' || !SEMVER_PATTERN.test(value.version)) {
+  if (typeof version !== 'string' || !SEMVER_PATTERN.test(version)) {
     collector.add(
       'invalid_manifest',
       'version',
       '必须匹配 ^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$',
     )
   }
-  if (!isNonEmptyString(value.entry)) {
+  if (!isNonEmptyString(entry)) {
     collector.add('invalid_manifest', 'entry', '必须是长度 ≥1 的字符串')
   }
-  if (value.stability !== undefined && !STABILITIES.includes(value.stability as PluginStability)) {
+  if (stability !== undefined && !STABILITIES.includes(stability as PluginStability)) {
     collector.add('invalid_manifest', 'stability', '必须是 "S1" 或 "S2"')
   }
 
-  if (!isRecord(value.runtime)) {
+  if (!isRecord(runtime)) {
     collector.add('invalid_manifest', 'runtime', '必须是对象')
   } else {
-    checkUnknownKeys(collector, value.runtime, RUNTIME_KEYS, 'runtime')
-    if (!isNonEmptyString(value.runtime.node)) {
+    checkUnknownKeys(collector, runtime, RUNTIME_KEYS, 'runtime')
+    if (!isNonEmptyString(runtime.node)) {
       collector.add('invalid_manifest', 'runtime.node', '必须是长度 ≥1 的字符串')
     }
-    if (value.runtime.moduleFormat !== 'esm') {
+    if (runtime.moduleFormat !== 'esm') {
       collector.add('invalid_manifest', 'runtime.moduleFormat', '必须是 "esm"')
     }
-    const requiresDurability = value.runtime.requiresDurability
+    const requiresDurability = runtime.requiresDurability
     if (requiresDurability !== undefined) {
-      if (
-        !Array.isArray(requiresDurability) ||
-        requiresDurability.some(
-          (item) => !DURABILITIES.includes(item as PluginDurability),
-        )
-        ) {
-        collector.add(
-          'invalid_manifest',
-          'runtime.requiresDurability',
-          '元素只能是 "in-memory" 或 "durable"',
-        )
-      }
-    }
-  }
-
-  if (!Array.isArray(value.contributions) || value.contributions.length === 0) {
-    collector.add('invalid_manifest', 'contributions', '必须至少包含 1 个贡献')
-  } else {
-    value.contributions.forEach((contribution, index) => {
-      const contributionPath = `contributions[${index}]`
-      if (!isRecord(contribution)) {
-        collector.add('invalid_manifest', contributionPath, '必须是对象')
-        return
-      }
-      checkUnknownKeys(collector, contribution, CONTRIBUTION_KEYS, contributionPath)
-      if (!isNonEmptyString(contribution.id)) {
-        collector.add(
-          'invalid_manifest',
-          `${contributionPath}.id`,
-          '必须是长度 ≥1 的字符串',
-        )
-      }
-      if (
-        typeof contribution.kind !== 'string' ||
-        !CONTRIBUTION_KINDS.includes(contribution.kind as ContributionKind)
-        ) {
-        collector.add(
-          'invalid_manifest',
-          `${contributionPath}.kind`,
-          `必须是 ${CONTRIBUTION_KINDS.join(' | ')} 之一`,
-        )
-      }
-      if (
-        typeof contribution.contractVersion !== 'string' ||
-        !STRICT_SEMVER_PATTERN.test(contribution.contractVersion)
-        ) {
-        collector.add(
-          'invalid_manifest',
-          `${contributionPath}.contractVersion`,
-          '必须匹配 ^[0-9]+\\.[0-9]+\\.[0-9]+$',
-        )
-      }
-      const capabilities = contribution.capabilities
-      if (
-        !Array.isArray(capabilities) ||
-        capabilities.some((c) => !isNonEmptyString(c))
-      ) {
-        collector.add(
-          'invalid_manifest',
-          `${contributionPath}.capabilities`,
-          '必须是长度 ≥1 的字符串数组',
-        )
-      } else if (!hasUniqueItems(capabilities as string[])) {
-        collector.add(
-          'invalid_manifest',
-          `${contributionPath}.capabilities`,
-          '元素必须唯一（uniqueItems）',
-        )
-      }
-      if (
-        contribution.selectionMode !== undefined &&
-        (typeof contribution.selectionMode !== 'string' ||
-          !SELECTION_MODES.includes(contribution.selectionMode as SelectionMode))
-        ) {
-        collector.add(
-          'invalid_manifest',
-          `${contributionPath}.selectionMode`,
-          `必须是 ${SELECTION_MODES.join(' | ')} 之一`,
-        )
-      }
-    })
-  }
-
-  if (value.requires !== undefined) {
-    validateDependencyList(collector, value.requires, 'requires')
-  }
-  if (value.optional !== undefined) {
-    validateDependencyList(collector, value.optional, 'optional')
-  }
-
-  if (value.conflictsWith !== undefined) {
-    if (!isStringArray(value.conflictsWith) || value.conflictsWith.some((c) => c.length === 0)) {
-      collector.add(
-        'invalid_manifest',
-        'conflictsWith',
-        '必须是长度 ≥1 的字符串数组',
+      checkStringList(
+        collector,
+        requiresDurability,
+        'runtime.requiresDurability',
+        '元素只能是 "in-memory" 或 "durable"',
+        '元素只能是 "in-memory" 或 "durable"',
+        (item) => DURABILITIES.includes(item as PluginDurability),
       )
     }
   }
 
-  if (value.orderConstraints !== undefined) {
-    if (!Array.isArray(value.orderConstraints)) {
+  if (!Array.isArray(contributions) || contributions.length === 0) {
+    collector.add('invalid_manifest', 'contributions', '必须至少包含 1 个贡献')
+  } else {
+    forEachDenseItem(collector, contributions, 'contributions', (item, itemPath) =>
+      checkContributionItem(collector, item, itemPath),
+    )
+  }
+
+  if (requires !== undefined) {
+    checkDependencyList(collector, requires, 'requires')
+  }
+  if (optional !== undefined) {
+    checkDependencyList(collector, optional, 'optional')
+  }
+
+  if (conflictsWith !== undefined) {
+    checkStringList(
+      collector,
+      conflictsWith,
+      'conflictsWith',
+      '必须是长度 ≥1 的字符串数组',
+      '必须是长度 ≥1 的字符串数组',
+      (item) => item.length > 0,
+    )
+  }
+
+  if (orderConstraints !== undefined) {
+    if (!Array.isArray(orderConstraints)) {
       collector.add('invalid_manifest', 'orderConstraints', '必须是数组')
     } else {
-      value.orderConstraints.forEach((constraint, index) => {
-        const constraintPath = `orderConstraints[${index}]`
-        if (!isRecord(constraint)) {
-          collector.add('invalid_manifest', constraintPath, '必须是对象')
+      forEachDenseItem(collector, orderConstraints, 'orderConstraints', (item, itemPath) => {
+        if (!isRecord(item)) {
+          collector.add('invalid_manifest', itemPath, '必须是对象')
           return
         }
-        checkUnknownKeys(collector, constraint, ORDER_CONSTRAINT_KEYS, constraintPath)
-        if (!isNonEmptyString(constraint.before)) {
+        checkUnknownKeys(collector, item, ORDER_CONSTRAINT_KEYS, itemPath)
+        if (!isNonEmptyString(item.before)) {
           collector.add(
             'invalid_manifest',
-            `${constraintPath}.before`,
+            `${itemPath}.before`,
             '必须是长度 ≥1 的字符串',
           )
         }
-        if (!isNonEmptyString(constraint.after)) {
+        if (!isNonEmptyString(item.after)) {
           collector.add(
             'invalid_manifest',
-            `${constraintPath}.after`,
+            `${itemPath}.after`,
             '必须是长度 ≥1 的字符串',
           )
         }
@@ -510,24 +596,142 @@ export function validatePluginManifest(value: unknown): ManifestValidation {
     }
   }
 
-  if (value.declaredPermissions !== undefined) {
-    if (!isStringArray(value.declaredPermissions)) {
-      collector.add('invalid_manifest', 'declaredPermissions', '必须是字符串数组')
-    } else if (
-      value.declaredPermissions.some((p) => !ACTION_ID_PATTERN.test(p))
-    ) {
-      collector.add(
-        'invalid_manifest',
-        'declaredPermissions',
-        '元素必须匹配 ^[a-z][a-z0-9_.-]*:[a-z][a-z0-9_.-]*$',
-      )
-    }
+  if (declaredPermissions !== undefined) {
+    checkStringList(
+      collector,
+      declaredPermissions,
+      'declaredPermissions',
+      '必须是字符串数组',
+      '元素必须匹配 ^[a-z][a-z0-9_.-]*:[a-z][a-z0-9_.-]*$',
+      (item) => ACTION_ID_PATTERN.test(item),
+    )
   }
 
   if (collector.issues.length > 0) {
     return { ok: false, issues: collector.issues }
   }
   return { ok: true, manifest: value as unknown as PluginManifest }
+}
+
+// ---------------------------------------------------------------------------
+// 受控捕获（acceptance-270 二/三轮）：清单数组逐项单次读取的稠密快照
+// ---------------------------------------------------------------------------
+
+/** 稠密字符串清单捕获：每项恰好读取一次固化为全新数组；发现空洞按索引报告
+ * 并原样透传（调用方在消费快照前先按问题拒绝）。非数组原样透传给校验器。 */
+function captureStringList(
+  collector: IssueCollector,
+  source: unknown,
+  path: string,
+): unknown {
+  if (!Array.isArray(source)) return source
+  const items: unknown[] = []
+  let dense = true
+  for (let index = 0; index < source.length; index += 1) {
+    if (!(index in source)) {
+      dense = false
+      collector.add('invalid_manifest', `${path}[${index}]`, SPARSE_HOLE_MESSAGE)
+      continue
+    }
+    items.push(source[index])
+  }
+  return dense ? items : source
+}
+
+/** 稠密对象清单捕获：每项恰好读取一次；对象项在同一遍内完成键名级
+ * additionalProperties 检查（键集合按清单类型传入）与已知字段单次读取快照，
+ * 非对象项透传给校验器。 */
+function captureObjectList(
+  collector: IssueCollector,
+  source: unknown,
+  path: string,
+  itemKeys: readonly string[],
+  captureItem: (item: Record<string, unknown>, itemPath: string) => Record<string, unknown>,
+): unknown {
+  if (!Array.isArray(source)) return source
+  const items: unknown[] = []
+  let dense = true
+  for (let index = 0; index < source.length; index += 1) {
+    if (!(index in source)) {
+      dense = false
+      collector.add('invalid_manifest', `${path}[${index}]`, SPARSE_HOLE_MESSAGE)
+      continue
+    }
+    const item = source[index]
+    if (!isRecord(item)) {
+      items.push(item)
+      continue
+    }
+    const itemPath = `${path}[${index}]`
+    checkUnknownKeys(collector, item, itemKeys, itemPath)
+    items.push(captureItem(item, itemPath))
+  }
+  return dense ? items : source
+}
+
+function captureContributionItem(
+  collector: IssueCollector,
+  item: Record<string, unknown>,
+  itemPath: string,
+): Record<string, unknown> {
+  const capabilities = item.capabilities
+  const selectionMode = item.selectionMode
+  return {
+    id: item.id,
+    kind: item.kind,
+    contractVersion: item.contractVersion,
+    ...(capabilities === undefined
+      ? {}
+      : { capabilities: captureStringList(collector, capabilities, `${itemPath}.capabilities`) }),
+    ...(selectionMode !== undefined ? { selectionMode } : {}),
+  }
+}
+
+function captureDependencyItem(
+  collector: IssueCollector,
+  item: Record<string, unknown>,
+  itemPath: string,
+): Record<string, unknown> {
+  const minContractVersion = item.minContractVersion
+  const guarantees = item.guarantees
+  return {
+    capability: item.capability,
+    ...(minContractVersion !== undefined ? { minContractVersion } : {}),
+    ...(guarantees === undefined
+      ? {}
+      : { guarantees: captureStringList(collector, guarantees, `${itemPath}.guarantees`) }),
+  }
+}
+
+function captureOrderItem(
+  _collector: IssueCollector,
+  item: Record<string, unknown>,
+  _itemPath: string,
+): Record<string, unknown> {
+  return { before: item.before, after: item.after }
+}
+
+function captureRuntime(
+  collector: IssueCollector,
+  runtimeInput: unknown,
+): unknown {
+  if (!isRecord(runtimeInput)) return runtimeInput
+  checkUnknownKeys(collector, runtimeInput, RUNTIME_KEYS, 'runtime')
+  const moduleFormat = runtimeInput.moduleFormat
+  const requiresDurability = runtimeInput.requiresDurability
+  return {
+    node: runtimeInput.node,
+    moduleFormat: moduleFormat ?? 'esm',
+    ...(requiresDurability === undefined
+      ? {}
+      : {
+          requiresDurability: captureStringList(
+            collector,
+            requiresDurability,
+            'runtime.requiresDurability',
+          ),
+        }),
+  }
 }
 
 function deepFreeze<T>(value: T): T {
@@ -540,130 +744,23 @@ function deepFreeze<T>(value: T): T {
   return value
 }
 
-/** 键名级形状检查（acceptance-270 二轮）：只枚举键名（`Object.keys` 不求值
- * accessor），不读取任何额外属性的值——拒绝额外属性（含 `execute` 闭包
- * accessor）前对其 getter 零触发。容器引用来自顶层一次性受控读取。 */
-function collectInputShapeIssues(
-  input: Record<string, unknown>,
-  captured: {
-    runtime: unknown
-    contributions: unknown
-    requires: unknown
-    optional: unknown
-    orderConstraints: unknown
-  },
-): readonly ManifestIssue[] {
-  const collector = new IssueCollector()
-  checkUnknownKeys(collector, input, DEFINE_PLUGIN_INPUT_KEYS, '')
-  if (isRecord(captured.runtime)) {
-    checkUnknownKeys(collector, captured.runtime, RUNTIME_KEYS, 'runtime')
-  }
-  if (Array.isArray(captured.contributions)) {
-    captured.contributions.forEach((item, index) => {
-      if (isRecord(item)) {
-        checkUnknownKeys(collector, item, CONTRIBUTION_KEYS, `contributions[${index}]`)
-      }
-    })
-  }
-  if (Array.isArray(captured.requires)) {
-    captured.requires.forEach((item, index) => {
-      if (isRecord(item)) {
-        checkUnknownKeys(collector, item, DEPENDENCY_KEYS, `requires[${index}]`)
-      }
-    })
-  }
-  if (Array.isArray(captured.optional)) {
-    captured.optional.forEach((item, index) => {
-      if (isRecord(item)) {
-        checkUnknownKeys(collector, item, DEPENDENCY_KEYS, `optional[${index}]`)
-      }
-    })
-  }
-  if (Array.isArray(captured.orderConstraints)) {
-    captured.orderConstraints.forEach((item, index) => {
-      if (isRecord(item)) {
-        checkUnknownKeys(
-          collector,
-          item,
-          ORDER_CONSTRAINT_KEYS,
-          `orderConstraints[${index}]`,
-        )
-      }
-    })
-  }
-  return collector.issues
-}
-
-/** 已知字段各读取恰好一次的快照（非对象/非数组原样透传给校验器报结构错误）。 */
-function snapshotContributionItem(item: unknown): unknown {
-  if (!isRecord(item)) return item
-  return {
-    id: item.id,
-    kind: item.kind,
-    contractVersion: item.contractVersion,
-    capabilities: item.capabilities,
-    selectionMode: item.selectionMode,
-  }
-}
-
-function snapshotDependencyItem(item: unknown): unknown {
-  if (!isRecord(item)) return item
-  return {
-    capability: item.capability,
-    minContractVersion: item.minContractVersion,
-    guarantees: item.guarantees,
-  }
-}
-
-function snapshotOrderItem(item: unknown): unknown {
-  if (!isRecord(item)) return item
-  return { before: item.before, after: item.after }
-}
-
-/** 投影构造：只保留 Schema 已知字段并复制数组，产出与调用方对象零共享的全新结构。 */
-function projectContribution(contribution: PluginContribution): PluginContribution {
-  return {
-    id: contribution.id,
-    kind: contribution.kind,
-    contractVersion: contribution.contractVersion,
-    capabilities: [...contribution.capabilities],
-    ...(contribution.selectionMode !== undefined
-      ? { selectionMode: contribution.selectionMode }
-      : {}),
-  }
-}
-
-function projectDependency(dependency: PluginDependency): PluginDependency {
-  return {
-    capability: dependency.capability,
-    ...(dependency.minContractVersion !== undefined
-      ? { minContractVersion: dependency.minContractVersion }
-      : {}),
-    ...(dependency.guarantees !== undefined
-      ? { guarantees: [...dependency.guarantees] }
-      : {}),
-  }
-}
-
-function projectOrderConstraint(
-  constraint: PluginOrderConstraint,
-): PluginOrderConstraint {
-  return { before: constraint.before, after: constraint.after }
-}
-
 /**
- * 纯声明 Manifest 构造器（acceptance-270 一/二轮边界）：
+ * 纯声明 Manifest 构造器（acceptance-270 一/二/三轮边界）：
  *
  * 1. **一次性受控读取**——顶层属性各恰好读一次固化为局部值，后续所有阶段
- *    （形状检查、校验、构造）只基于这些值，绝不重读调用方字段；
- * 2. **键名级形状检查**——`Object.keys` 只枚举键名、不求值 accessor，拒绝
- *    schema 外字段（含 `execute` 闭包，`additionalProperties: false`）前对
- *    其 getter 零触发，问题定位到具体字段路径；
- * 3. **快照校验**——已知嵌套字段各读一次形成快照（注入 `schemaVersion` 与
- *    Schema 缺省值 `stability`/`moduleFormat`/`requiresDurability`/空数组项），
- *    `validatePluginManifest` 校验该快照而非调用方对象；
- * 4. **同源投影构造**——从同一快照投影全新纯声明对象并深度冻结，返回值与
- *    调用方传入的任何对象零共享；不执行闭包、不冻结不改写调用方对象；
+ *    （捕获、校验、构造）只基于这些值，绝不重读调用方字段；
+ * 2. **清单统一稠密捕获**——权威 Schema 覆盖的全部清单数组
+ *    （contributions/capabilities、requires/optional/guarantees、
+ *    conflictsWith、orderConstraints、declaredPermissions、
+ *    runtime.requiresDurability）逐项恰好读一次形成全新稠密快照；索引空洞
+ *    （稀疏数组）按索引拒绝，键名级 additionalProperties 检查（`Object.keys`
+ *    不求值 accessor）在捕获同遍完成——拒绝额外属性（含 `execute` 闭包
+ *    accessor）前对其 getter 零触发；
+ * 3. **快照校验**——`validatePluginManifest` 校验自有快照而非调用方对象，
+ *    缺省值（`schemaVersion`、`stability`/`moduleFormat`/`requiresDurability`/
+ *    空数组项）注入快照；
+ * 4. **快照即输出**——返回值直接复用已校验快照数组（与校验同源、与调用方
+ *    零共享），深度冻结；不执行闭包、不冻结不改写调用方对象与数组；
  * 5. **出口自检**——成功返回值必须再次通过 SDK 自身结构校验。
  *
  * 非法输入抛 {@link PluginManifestError}。
@@ -678,7 +775,7 @@ export function definePlugin(input: DefinePluginInput): PluginManifest {
     )
   }
 
-  // 阶段 1：一次性受控读取（每个顶层属性恰好读一次）。
+  // 阶段 1：顶层一次性受控读取（每个顶层属性恰好读一次）。
   const id = input.id
   const version = input.version
   const entry = input.entry
@@ -691,53 +788,60 @@ export function definePlugin(input: DefinePluginInput): PluginManifest {
   const orderConstraintsInput = input.orderConstraints
   const declaredPermissionsInput = input.declaredPermissions
 
-  // 阶段 2：键名级形状检查（零 getter 求值）。
-  const shapeIssues = collectInputShapeIssues(input, {
-    runtime: runtimeInput,
-    contributions: contributionsInput,
-    requires: requiresInput,
-    optional: optionalInput,
-    orderConstraints: orderConstraintsInput,
-  })
-  if (shapeIssues.length > 0) {
-    throw new PluginManifestError(shapeIssues)
+  // 阶段 2：键名检查 + 清单统一稠密捕获（逐项单次读取 + 缺省注入）。
+  const collector = new IssueCollector()
+  checkUnknownKeys(collector, input, DEFINE_PLUGIN_INPUT_KEYS, '')
+  const runtimeSnapshot = captureRuntime(collector, runtimeInput)
+  const contributionsSnapshot =
+    contributionsInput === undefined
+      ? undefined
+      : captureObjectList(collector, contributionsInput, 'contributions', CONTRIBUTION_KEYS, (item, itemPath) => captureContributionItem(collector, item, itemPath))
+  const requiresSnapshot =
+    requiresInput === undefined
+      ? []
+      : captureObjectList(collector, requiresInput, 'requires', DEPENDENCY_KEYS, (item, itemPath) => captureDependencyItem(collector, item, itemPath))
+  const optionalSnapshot =
+    optionalInput === undefined
+      ? []
+      : captureObjectList(collector, optionalInput, 'optional', DEPENDENCY_KEYS, (item, itemPath) => captureDependencyItem(collector, item, itemPath))
+  const conflictsWithSnapshot =
+    conflictsWithInput === undefined
+      ? []
+      : captureStringList(collector, conflictsWithInput, 'conflictsWith')
+  const orderConstraintsSnapshot =
+    orderConstraintsInput === undefined
+      ? []
+      : captureObjectList(collector, orderConstraintsInput, 'orderConstraints', ORDER_CONSTRAINT_KEYS, (item, itemPath) => captureOrderItem(collector, item, itemPath))
+  const declaredPermissionsSnapshot =
+    declaredPermissionsInput === undefined
+      ? []
+      : captureStringList(collector, declaredPermissionsInput, 'declaredPermissions')
+
+  if (collector.issues.length > 0) {
+    throw new PluginManifestError(collector.issues)
   }
 
-  // 阶段 3：快照（嵌套已知字段各读一次 + 缺省注入），校验快照。
+  // 阶段 3：校验快照（validatePluginManifest 只触碰自有快照数据）。
   const snapshot = {
     schemaVersion: CONTRACTS_SCHEMA_VERSION,
     id,
     version,
     entry,
-    stability,
-    runtime: isRecord(runtimeInput)
-      ? {
-          node: runtimeInput.node,
-          moduleFormat: runtimeInput.moduleFormat ?? 'esm',
-          requiresDurability: runtimeInput.requiresDurability ?? ['in-memory'],
-        }
-      : runtimeInput,
-    contributions: Array.isArray(contributionsInput)
-      ? contributionsInput.map(snapshotContributionItem)
-      : contributionsInput,
-    requires: Array.isArray(requiresInput)
-      ? requiresInput.map(snapshotDependencyItem)
-      : requiresInput,
-    optional: Array.isArray(optionalInput)
-      ? optionalInput.map(snapshotDependencyItem)
-      : optionalInput,
-    conflictsWith: conflictsWithInput,
-    orderConstraints: Array.isArray(orderConstraintsInput)
-      ? orderConstraintsInput.map(snapshotOrderItem)
-      : orderConstraintsInput,
-    declaredPermissions: declaredPermissionsInput,
+    ...(stability !== undefined ? { stability } : {}),
+    runtime: runtimeSnapshot,
+    contributions: contributionsSnapshot,
+    requires: requiresSnapshot,
+    optional: optionalSnapshot,
+    conflictsWith: conflictsWithSnapshot,
+    orderConstraints: orderConstraintsSnapshot,
+    declaredPermissions: declaredPermissionsSnapshot,
   }
   const validation = validatePluginManifest(snapshot)
   if (!validation.ok) {
     throw new PluginManifestError(validation.issues)
   }
 
-  // 阶段 4：从同一快照投影构造（零调用方共享）并深度冻结。
+  // 阶段 4：快照即输出——直接复用已校验的自有稠密数组并深度冻结。
   const snap = validation.manifest
   const manifest: PluginManifest = {
     schemaVersion: CONTRACTS_SCHEMA_VERSION,
@@ -748,14 +852,14 @@ export function definePlugin(input: DefinePluginInput): PluginManifest {
     runtime: {
       node: snap.runtime.node,
       moduleFormat: snap.runtime.moduleFormat,
-      requiresDurability: [...(snap.runtime.requiresDurability ?? ['in-memory'])],
+      requiresDurability: snap.runtime.requiresDurability ?? ['in-memory'],
     },
-    contributions: snap.contributions.map(projectContribution),
-    requires: (snap.requires ?? []).map(projectDependency),
-    optional: (snap.optional ?? []).map(projectDependency),
-    conflictsWith: [...(snap.conflictsWith ?? [])],
-    orderConstraints: (snap.orderConstraints ?? []).map(projectOrderConstraint),
-    declaredPermissions: [...(snap.declaredPermissions ?? [])],
+    contributions: snap.contributions,
+    requires: snap.requires ?? [],
+    optional: snap.optional ?? [],
+    conflictsWith: snap.conflictsWith ?? [],
+    orderConstraints: snap.orderConstraints ?? [],
+    declaredPermissions: snap.declaredPermissions ?? [],
   }
   const frozen = deepFreeze(manifest)
 
@@ -775,10 +879,16 @@ function defineContribution(
   input: DefineContributionInput,
 ): PluginContribution {
   const collector = new IssueCollector()
+  let capabilitiesSnapshot: unknown
   if (!isRecord(input)) {
     collector.add('invalid_input', '$', '贡献声明必须是对象')
   } else {
     checkUnknownKeys(collector, input, CONTRIBUTION_INPUT_KEYS, '')
+    const capabilities = input.capabilities
+    if (capabilities !== undefined) {
+      // 稠密捕获：稀疏 capabilities（索引空洞）在此拒绝，数组项各读一次。
+      capabilitiesSnapshot = captureStringList(collector, capabilities, 'capabilities')
+    }
   }
   if (collector.issues.length > 0) {
     throw new PluginManifestError(collector.issues)
@@ -787,7 +897,8 @@ function defineContribution(
     id: input.id,
     kind,
     contractVersion: input.contractVersion,
-    capabilities: [...(input.capabilities ?? [])],
+    capabilities:
+      capabilitiesSnapshot === undefined ? [] : (capabilitiesSnapshot as string[]),
     selectionMode: input.selectionMode ?? defaultSelectionMode,
   }
 }

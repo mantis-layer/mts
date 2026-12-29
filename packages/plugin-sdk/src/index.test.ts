@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import type { PluginContribution, PluginManifest } from '@agent-harness/contracts'
+import type {
+  PluginContribution,
+  PluginManifest,
+  PluginOrderConstraint,
+} from '@agent-harness/contracts'
 
 import {
   defineCompaction,
@@ -395,6 +399,173 @@ describe('@agent-harness/plugin-sdk 受控读取与 accessor 边界（acceptance
     const built = defineTool(item as never)
     expect(built.id).toBe('tool-ok')
     expect(idReads).toBe(1)
+  })
+})
+
+describe('@agent-harness/plugin-sdk 清单数组稠密性与单次读取（acceptance-270 三轮返修回归）', () => {
+  const BASE = { id: 'list-boundaries', version: '1.0.0', entry: './index.js', runtime: { node: '>=22.0.0' } }
+  const LEGAL_CONTRIBUTION = {
+    id: 'loop',
+    kind: 'loop',
+    contractVersion: '1.0.0',
+    capabilities: [],
+  } as const satisfies PluginContribution
+
+  it('对照：稠密合法 orderConstraints 输出过自检且 JSON 往返稳定', () => {
+    const manifest = definePlugin({
+      ...BASE,
+      contributions: [LEGAL_CONTRIBUTION],
+      orderConstraints: [{ before: 'loop', after: 'tool' }],
+    })
+    expect(manifest.orderConstraints).toEqual([{ before: 'loop', after: 'tool' }])
+    expect(validatePluginManifest(manifest).ok).toBe(true)
+    expect(JSON.parse(JSON.stringify(manifest))).toEqual(manifest)
+  })
+
+  it('反例：稀疏 orderConstraints（索引空洞）被构造器拒绝，不得原样返回', () => {
+    let caught: PluginManifestError | undefined
+    try {
+      definePlugin({
+        ...BASE,
+        contributions: [LEGAL_CONTRIBUTION],
+        orderConstraints: new Array<PluginOrderConstraint>(1),
+      })
+    } catch (error) {
+      expect(error).toBeInstanceOf(PluginManifestError)
+      caught = error as PluginManifestError
+    }
+    expect(caught).toBeDefined()
+    expect(
+      caught?.issues.some(
+        (issue) => issue.path === 'orderConstraints[0]' && issue.code === 'invalid_manifest',
+      ),
+    ).toBe(true)
+  })
+
+  it('反例：稀疏 orderConstraints 被 validatePluginManifest 直接校验拒绝', () => {
+    const result = validatePluginManifest({
+      ...BASE,
+      schemaVersion: '1.0.0',
+      contributions: [LEGAL_CONTRIBUTION],
+      orderConstraints: new Array<PluginOrderConstraint>(1),
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.issues.some((issue) => issue.path === 'orderConstraints[0]')).toBe(true)
+    }
+  })
+
+  it('反例：稀疏 contributions / capabilities / declaredPermissions 同样被双重拒绝', () => {
+    let caughtContributions: PluginManifestError | undefined
+    try {
+      definePlugin({ ...BASE, contributions: new Array<PluginContribution>(1) })
+    } catch (error) {
+      caughtContributions = error as PluginManifestError
+    }
+    expect(
+      caughtContributions?.issues.some((issue) => issue.path === 'contributions[0]'),
+    ).toBe(true)
+    expect(
+      validatePluginManifest({
+        ...BASE,
+        schemaVersion: '1.0.0',
+        contributions: new Array<PluginContribution>(1),
+      }).ok,
+    ).toBe(false)
+
+    const withSparseCapabilities = {
+      id: 'loop2',
+      kind: 'loop',
+      contractVersion: '1.0.0',
+      capabilities: new Array<string>(1),
+    } as unknown as PluginContribution
+    let caughtCapabilities: PluginManifestError | undefined
+    try {
+      definePlugin({ ...BASE, contributions: [withSparseCapabilities] })
+    } catch (error) {
+      caughtCapabilities = error as PluginManifestError
+    }
+    expect(
+      caughtCapabilities?.issues.some(
+        (issue) => issue.path === 'contributions[0].capabilities[0]',
+      ),
+    ).toBe(true)
+    expect(
+      validatePluginManifest({
+        ...BASE,
+        schemaVersion: '1.0.0',
+        contributions: [withSparseCapabilities],
+      }).ok,
+    ).toBe(false)
+
+    let caughtPermissions: PluginManifestError | undefined
+    try {
+      definePlugin({
+        ...BASE,
+        contributions: [LEGAL_CONTRIBUTION],
+        declaredPermissions: new Array<string>(1),
+      })
+    } catch (error) {
+      caughtPermissions = error as PluginManifestError
+    }
+    expect(
+      caughtPermissions?.issues.some((issue) => issue.path === 'declaredPermissions[0]'),
+    ).toBe(true)
+    expect(
+      validatePluginManifest({
+        ...BASE,
+        schemaVersion: '1.0.0',
+        contributions: [LEGAL_CONTRIBUTION],
+        declaredPermissions: new Array<string>(1),
+      }).ok,
+    ).toBe(false)
+  })
+
+  it('反例：declaredPermissions[0] accessor 变值时输出等于受验首读数据且仅读一次', () => {
+    let reads = 0
+    const declaredPermissions = ['workspace:read']
+    Object.defineProperty(declaredPermissions, 0, {
+      enumerable: true,
+      get() {
+        reads += 1
+        return reads <= 2 ? 'workspace:read' : 'workspace:write'
+      },
+    })
+    const manifest = definePlugin({
+      ...BASE,
+      contributions: [LEGAL_CONTRIBUTION],
+      declaredPermissions,
+    })
+    expect(reads).toBe(1)
+    expect(manifest.declaredPermissions).toEqual(['workspace:read'])
+    expect(validatePluginManifest(manifest).ok).toBe(true)
+  })
+
+  it('合法路径：稠密数组项 accessor 单次读取且输出数组与调用方零共享', () => {
+    let reads = 0
+    const declaredPermissions = ['workspace:read']
+    Object.defineProperty(declaredPermissions, 0, {
+      enumerable: true,
+      get() {
+        reads += 1
+        return 'workspace:read'
+      },
+    })
+    const manifest = definePlugin({
+      ...BASE,
+      contributions: [LEGAL_CONTRIBUTION],
+      declaredPermissions,
+    })
+    expect(reads).toBe(1)
+    expect(manifest.declaredPermissions).not.toBe(declaredPermissions)
+    expect(manifest.declaredPermissions?.[0]).toBe('workspace:read')
+    expect(validatePluginManifest(manifest).ok).toBe(true)
+  })
+
+  it('辅助入口：defineTool 拒绝稀疏 capabilities 输入', () => {
+    expect(() =>
+      defineTool({ id: 't', contractVersion: '1.0.0', capabilities: new Array<string>(1) }),
+    ).toThrow(PluginManifestError)
   })
 })
 
