@@ -1,17 +1,25 @@
-// 声明门禁端到端反例套件（Issue #56 返修二轮）。
+// 声明门禁端到端反例套件（Issue #56 返修二/三轮）。
 //
 // 独验二轮指出：现有单测多用预造报告，未覆盖「从真实 TS 入口生成声明 → 基线
 // 更新」的整条路径；且两类泄漏在基线已更新情形下仍被放行——公开 `ai/test`
 // 子路径类型（Experimental_MockSpeechTranslationModelV4）与经 alias 引用相对
 // 模块 @internal 接口（ae-forgotten-export 仅留警告）。
 //
+// 三轮独验再补两类 @internal 泄漏：显式再导出的 @internal 对象被 @public 别名
+// 引用（ae-incompatible-release-tags 曾被门禁忽略）；隐藏（未导出）内部类型在
+// extractor 配置使 --local 退出 1 时仍把实际签名写入基线（报告无任何警告文本）。
+//
 // 本套件用仓库真实工具链（typescript 6.0.3 的 lib/tsc.js + @microsoft/api-extractor
 // 7.61.2 内置编译器）在临时目录从真实 TS 源码生成 dist/index.d.ts、真实更新基线，
 // 再走 scripts/check-public-types.mjs 裁决：
 // - ai/test 子路径：extractor --local 成功（基线接受）但门禁退出 1；
-// - 内部类型穿透：仓库式 extractor 配置（ae-forgotten-export=error）令基线更新
-//   本身退出非 0；容忍式配置下报告含 ae-forgotten-export，门禁退出 1；
-// - 合法对照（StandardSchemaV1 再导出 + HarnessId）：全程退出 0。
+// - 内部类型穿透（未导出分支）：仓库式配置令基线更新退出非 0；落盘报告（含
+//   实际签名、无警告）仍被门禁以悬空引用拦下；容忍式配置下报告含
+//   ae-forgotten-export，门禁退出 1；
+// - @internal 显式再导出分支：仓库式配置令基线更新退出非 0（ae-incompatible-
+//   release-tags 升 error）；落盘报告被门禁按 @internal 标记拒绝；容忍式配置
+//   下门禁按警告文本与 @internal 标记双重拒绝；
+// - 合法对照（StandardSchemaV1 再导出、HarnessId、公开别名 HarnessAlias）：全程退出 0。
 
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -92,14 +100,16 @@ const EXTRACTOR_BASE = {
   tsdocMetadata: { enabled: false },
 }
 
-/** 仓库式配置：ae-forgotten-export 升为 error 且不写进报告（与各包
- * api-extractor.json 同形）。注意默认规则 addToApiReportFile=true 会把消息
- * 埋进报告而绕过 logLevel，必须显式置 false 才会真正 fail the build。 */
+/** 仓库式配置：ae-forgotten-export 与 ae-incompatible-release-tags 升为 error
+ * 且不写进报告（与各包 api-extractor.json 同形）。注意默认规则
+ * addToApiReportFile=true 会把消息埋进报告而绕过 logLevel，必须显式置 false
+ * 才会真正 fail the build。 */
 const EXTRACTOR_STRICT = {
   ...EXTRACTOR_BASE,
   messages: {
     extractorMessageReporting: {
       'ae-forgotten-export': { logLevel: 'error', addToApiReportFile: false },
+      'ae-incompatible-release-tags': { logLevel: 'error', addToApiReportFile: false },
     },
   },
 }
@@ -190,6 +200,11 @@ describe('T-API-e2e：真实 TS 入口 → 声明生成 → 基线更新 → 门
       const extractor = updateBaseline(pkgDir)
       expect(extractor.status).not.toBe(0)
       expect(extractor.stdout + extractor.stderr).toContain('ae-forgotten-export')
+      // 三轮独验补充：--local 退出 1 时基线仍被实际改写（落盘内部签名、无警告文本），
+      // 门禁不依赖 extractor 退出码，必须独立拦下这份已落盘的报告。
+      const gate = runGate(root)
+      expect(gate.status).toBe(1)
+      expect(gate.stdout + gate.stderr).toContain('_QaWorkerState')
     },
   )
 
@@ -219,7 +234,61 @@ describe('T-API-e2e：真实 TS 入口 → 声明生成 → 基线更新 → 门
   )
 
   it(
-    '合法对照：StandardSchemaV1 再导出 + 本地接口，tsc/基线更新/门禁全程退出 0',
+    '公开别名引用 @internal 对象（显式再导出分支，三轮独验）：仓库式配置下基线更新退出非 0，落盘报告仍被门禁拒绝',
+    { timeout: 300000 },
+    () => {
+      const { root, pkgDir } = buildFixture(
+        'internal-explicit-strict',
+        {
+          'src/index.ts':
+            '/** Internal worker state, explicitly re-exported (acceptance negative). @internal */\n' +
+            'export interface _QaWorkerState {\n  readonly counter: number\n}\n\n' +
+            '/** Public alias referencing an internal object (acceptance negative). @public */\n' +
+            'export type PublicWorkerHandle = _QaWorkerState\n',
+        },
+        EXTRACTOR_STRICT,
+      )
+      const tsc = compile(pkgDir)
+      expect(tsc.status, `tsc 失败：${tsc.stdout}${tsc.stderr}`).toBe(0)
+      const extractor = updateBaseline(pkgDir)
+      expect(extractor.status).not.toBe(0)
+      expect(extractor.stdout + extractor.stderr).toContain('ae-incompatible-release-tags')
+      // 落盘报告（complete 变体含 @internal 声明）由门禁按 @internal 标记拒绝。
+      const gate = runGate(root)
+      expect(gate.status).toBe(1)
+      expect(gate.stdout + gate.stderr).toContain('@internal')
+    },
+  )
+
+  it(
+    '公开别名引用 @internal 对象（容忍式配置兜底，三轮独验）：基线更新成功，门禁仍退出 1',
+    { timeout: 300000 },
+    () => {
+      const { root, pkgDir } = buildFixture(
+        'internal-explicit-tolerant',
+        {
+          'src/index.ts':
+            '/** Internal worker state, explicitly re-exported (acceptance negative). @internal */\n' +
+            'export interface _QaWorkerState {\n  readonly counter: number\n}\n\n' +
+            '/** Public alias referencing an internal object (acceptance negative). @public */\n' +
+            'export type PublicWorkerHandle = _QaWorkerState\n',
+        },
+        EXTRACTOR_TOLERANT,
+      )
+      const tsc = compile(pkgDir)
+      expect(tsc.status, `tsc 失败：${tsc.stdout}${tsc.stderr}`).toBe(0)
+      const extractor = updateBaseline(pkgDir)
+      expect(extractor.status, `extractor 失败：${extractor.stdout}${extractor.stderr}`).toBe(0)
+      const gate = runGate(root)
+      expect(gate.status).toBe(1)
+      const out = gate.stdout + gate.stderr
+      expect(out).toContain('ae-incompatible-release-tags')
+      expect(out).toContain('@internal')
+    },
+  )
+
+  it(
+    '合法对照：StandardSchemaV1 再导出 + 本地接口 + 公开别名，tsc/基线更新/门禁全程退出 0',
     { timeout: 300000 },
     () => {
       const { root, pkgDir } = buildFixture(
@@ -230,7 +299,9 @@ describe('T-API-e2e：真实 TS 入口 → 声明生成 → 基线更新 → 门
             '/** 纯类型协议再导出（contracts 同形合法面）。 @public */\n' +
             'export type { StandardSchemaV1 }\n\n' +
             '/** 本地公开接口。 @public */\n' +
-            'export interface HarnessId {\n  readonly kind: string\n  readonly id: string\n}\n',
+            'export interface HarnessId {\n  readonly kind: string\n  readonly id: string\n}\n\n' +
+            '/** 公开类型别名引用公开接口（三轮独验合法对照）。 @public */\n' +
+            'export type HarnessAlias = HarnessId\n',
         },
         EXTRACTOR_STRICT,
         {

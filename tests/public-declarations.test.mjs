@@ -134,6 +134,101 @@ describe('T-API-gate：声明门禁独立于基线拒绝供应商类型', () => 
   )
 
   it(
+    '反例：公开别名引用 @internal 对象（显式再导出分支，三轮独验）退出 1',
+    { timeout: 120000 },
+    () => {
+      const root = writeFixture('internal-explicit-unit', {
+        'packages/adapter-ai-sdk/etc/adapter-ai-sdk.api.md': [
+          '## API Report File for "@agent-harness/adapter-ai-sdk"',
+          '',
+          '```ts',
+          '',
+          '// Warning: (ae-incompatible-release-tags) The symbol "PublicWorkerHandle" is marked as @public, but its signature references "_QaWorkerState" which is marked as @internal',
+          '//',
+          '// @public',
+          'export type PublicWorkerHandle = _QaWorkerState;',
+          '',
+          '// @internal',
+          'export interface _QaWorkerState {',
+          '    // (undocumented)',
+          '    readonly counter: number;',
+          '}',
+          '',
+          '```',
+          '',
+        ].join('\n'),
+      })
+      const run = runGate(root)
+      expect(run.status).toBe(1)
+      const out = run.stdout + run.stderr
+      expect(out).toContain('ae-incompatible-release-tags')
+      expect(out).toContain('@internal')
+    },
+  )
+
+  it(
+    '反例：隐藏对象泄漏落盘（未导出分支、报告无任何警告文本，三轮独验）退出 1',
+    { timeout: 120000 },
+    () => {
+      const root = writeFixture('internal-landed-unit', {
+        'packages/adapter-ai-sdk/etc/adapter-ai-sdk.api.md': [
+          '## API Report File for "@agent-harness/adapter-ai-sdk"',
+          '',
+          '```ts',
+          '',
+          '// @public',
+          'export const ADAPTER_AI_SDK_SCHEMA_VERSION: "0.1.0";',
+          '',
+          '// @public',
+          'export interface PublicHandle {',
+          '    // (undocumented)',
+          '    readonly worker: _QaWorkerState;',
+          '}',
+          '',
+          '```',
+          '',
+        ].join('\n'),
+      })
+      const run = runGate(root)
+      expect(run.status).toBe(1)
+      expect(run.stdout + run.stderr).toContain('_QaWorkerState')
+    },
+  )
+
+  it(
+    '合法对照：公开类型别名引用公开接口（HarnessAlias → HarnessId）退出 0（悬空检测无误报）',
+    { timeout: 120000 },
+    () => {
+      const root = writeFixture('legal-alias-unit', {
+        'packages/contracts/etc/contracts.api.md': [
+          '## API Report File for "@agent-harness/contracts"',
+          '',
+          '```ts',
+          '',
+          '// @public',
+          'export const CONTRACTS_SCHEMA_VERSION: "0.1.0";',
+          '',
+          '// @public',
+          'export interface HarnessId {',
+          '    // (undocumented)',
+          '    readonly id: string;',
+          '    // (undocumented)',
+          '    readonly kind: string;',
+          '}',
+          '',
+          '// @public',
+          'export type HarnessAlias = HarnessId;',
+          '',
+          '```',
+          '',
+        ].join('\n'),
+      })
+      const run = runGate(root)
+      expect(run.status, `门禁误报：${run.stdout}${run.stderr}`).toBe(0)
+    },
+  )
+
+  it(
     '反例：@ai-sdk/* 子包类型同样被拒',
     { timeout: 120000 },
     () => {
