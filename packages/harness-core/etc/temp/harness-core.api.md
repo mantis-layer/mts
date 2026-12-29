@@ -10,7 +10,7 @@ import { PLUGIN_SDK_CONTRACT_VERSION } from '@agent-harness/plugin-sdk';
 export { CONTRACTS_SCHEMA_VERSION }
 
 // @public
-export const HARNESS_CORE_SCHEMA_VERSION: "0.1.0";
+export const HARNESS_CORE_SCHEMA_VERSION: "1.0.0";
 
 export { PLUGIN_SDK_CONTRACT_VERSION }
 

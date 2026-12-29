@@ -7,17 +7,550 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec';
 
 // @public
-export const CONTRACTS_SCHEMA_VERSION: "0.1.0";
+export interface Actor {
+    // (undocumented)
+    readonly agentId: string;
+    // (undocumented)
+    readonly delegationChain?: readonly string[];
+    // (undocumented)
+    readonly role: string;
+}
 
 // @public
-export interface HarnessId {
+export interface AgentDefinition {
+    // (undocumented)
+    readonly entity: 'agent-definition';
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly revision: string;
+}
+
+// @public
+export interface AgentInstance {
+    // (undocumented)
+    readonly agentDefinitionId: string;
+    // (undocumented)
+    readonly binding: BindingSnapshot;
+    // (undocumented)
+    readonly entity: 'agent-instance';
+    // (undocumented)
+    readonly id: string;
+}
+
+// @public
+export type ApprovalScope = 'once' | 'run';
+
+// @public
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'invalidated' | 'consumed';
+
+// @public
+export interface Artifact {
+    // (undocumented)
+    readonly entity: 'artifact';
+    // (undocumented)
+    readonly id: string;
+}
+
+// @public
+export interface Attempt {
+    // (undocumented)
+    readonly entity: 'attempt';
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly operationId: string;
+}
+
+// @public
+export interface BindingSnapshot {
+    // (undocumented)
+    readonly compactionId: string;
+    // (undocumented)
+    readonly loopId: string;
+    // (undocumented)
+    readonly modelProviderId?: string;
+    // (undocumented)
+    readonly presetId?: string;
+    // (undocumented)
+    readonly toolIds?: readonly string[];
+    // (undocumented)
+    readonly workspaceProviderId?: string;
+}
+
+// @public
+export interface BoundApproval {
+    // (undocumented)
+    readonly action: string;
+    // (undocumented)
+    readonly approvalId: string;
+    // (undocumented)
+    readonly approvedBy: string;
+    // (undocumented)
+    readonly decidedAt: string;
+    // (undocumented)
+    readonly expiresAt?: string;
+    // (undocumented)
+    readonly scope?: ApprovalScope;
+    // (undocumented)
+    readonly status: ApprovalStatus;
+    // (undocumented)
+    readonly target: BoundResourceTarget;
+}
+
+// @public
+export interface BoundResourceTarget extends ResourceTarget {
+    // (undocumented)
+    readonly baselineRevision: string;
+    // (undocumented)
+    readonly diffHash: string;
+}
+
+// @public
+export interface CompactionProposal {
+    // (undocumented)
+    readonly baseHistoryRevision: number;
+    // (undocumented)
+    readonly coveredRange: CoveredRange;
+    // (undocumented)
+    readonly pluginId: string;
+    // (undocumented)
+    readonly proposalId: string;
+    // (undocumented)
+    readonly protectedObligations: ProtectedObligations;
+    // (undocumented)
+    readonly schemaVersion: typeof CONTRACTS_SCHEMA_VERSION;
+    // (undocumented)
+    readonly sourceRefs: readonly string[];
+    // (undocumented)
+    readonly summary: string;
+    // (undocumented)
+    readonly uncertainties?: readonly string[];
+}
+
+// @public
+export const CONTRACTS_SCHEMA_VERSION: "1.0.0";
+
+// @public
+export type ContributionKind = 'loop' | 'compaction' | 'tool' | 'model-provider' | 'workspace-provider' | 'preset' | 'context-source';
+
+// @public
+export interface CoveredRange {
+    // (undocumented)
+    readonly fromSeq: number;
+    // (undocumented)
+    readonly toSeq: number;
+}
+
+// @public
+export type FinishReason = 'stop' | 'tool_calls' | 'length' | 'content_filter';
+
+// @public
+export type HarnessEntity = AgentDefinition | AgentInstance | Session | Run | Step | Operation | Attempt | Artifact;
+
+// @public
+export type HarnessEntityKind = 'agent-definition' | 'agent-instance' | 'session' | 'run' | 'step' | 'operation' | 'attempt' | 'artifact';
+
+// @public
+export interface HarnessError {
+    // (undocumented)
+    readonly code: HarnessErrorCode;
+    // (undocumented)
+    readonly details?: Readonly<Record<string, unknown>>;
+    // (undocumented)
+    readonly message?: string;
+}
+
+// @public
+export type HarnessErrorCode = PermissionReasonCode | 'invalid_input' | 'invalid_manifest' | 'baseline_mismatch' | 'missing_capability';
+
+// @public
+export type LogicalContentBlock = LogicalTextBlock | LogicalToolCallBlock | LogicalToolResultBlock;
+
+// @public
+export interface LogicalTextBlock {
+    // (undocumented)
+    readonly text: string;
+    // (undocumented)
+    readonly type: 'text';
+}
+
+// @public
+export interface LogicalToolCallBlock {
+    // (undocumented)
+    readonly arguments: unknown;
+    // (undocumented)
+    readonly toolCallId: string;
+    // (undocumented)
+    readonly toolId: string;
+    // (undocumented)
+    readonly type: 'tool_call';
+}
+
+// @public
+export interface LogicalToolResultBlock {
+    // (undocumented)
+    readonly observation: unknown;
+    // (undocumented)
+    readonly ok: boolean;
+    // (undocumented)
+    readonly toolCallId: string;
+    // (undocumented)
+    readonly type: 'tool_result';
+}
+
+// @public
+export interface OpenToolCall {
+    // (undocumented)
+    readonly status: ToolCallStatus;
+    // (undocumented)
+    readonly toolCallId: string;
+    // (undocumented)
+    readonly toolId: string;
+}
+
+// @public
+export interface Operation {
+    // (undocumented)
+    readonly attemptCount: number;
+    // (undocumented)
+    readonly effectState: OperationEffectState;
+    // (undocumented)
+    readonly entity: 'operation';
     // (undocumented)
     readonly id: string;
     // (undocumented)
     readonly kind: string;
 }
 
+// @public
+export type OperationEffectState = 'not_started' | 'applied' | 'rejected' | 'unknown';
+
+// @public
+export interface OperationRecord {
+    // (undocumented)
+    readonly attemptCount: number;
+    // (undocumented)
+    readonly effectState: OperationEffectState;
+    // (undocumented)
+    readonly kind: string;
+    // (undocumented)
+    readonly operationId: string;
+}
+
+// @public
+export interface PendingApproval {
+    // (undocumented)
+    readonly action: string;
+    // (undocumented)
+    readonly approvalId: string;
+    // (undocumented)
+    readonly baselineRevision: string;
+    // (undocumented)
+    readonly diffHash: string;
+    // (undocumented)
+    readonly resourceId: string;
+    // (undocumented)
+    readonly status: ApprovalStatus;
+    // (undocumented)
+    readonly workspaceId: string;
+}
+
+// @public
+export type PermissionApproval = (PermissionApprovalBase & {
+    readonly decision: 'allow';
+    readonly reasonCode: 'approval_valid';
+    readonly approval: BoundApproval;
+}) | (PermissionApprovalBase & {
+    readonly approval?: BoundApproval;
+} & ({
+    readonly decision: 'deny' | 'ask';
+} | {
+    readonly reasonCode: Exclude<PermissionReasonCode, 'approval_valid'>;
+}));
+
+// @public
+export interface PermissionApprovalBase {
+    // (undocumented)
+    readonly action: string;
+    // (undocumented)
+    readonly actor: Actor;
+    // (undocumented)
+    readonly decidedAt?: string;
+    // (undocumented)
+    readonly decision: PermissionDecision;
+    // (undocumented)
+    readonly decisionId: string;
+    // (undocumented)
+    readonly message?: string;
+    // (undocumented)
+    readonly principal: Principal;
+    // (undocumented)
+    readonly reasonCode: PermissionReasonCode;
+    // (undocumented)
+    readonly schemaVersion: typeof CONTRACTS_SCHEMA_VERSION;
+    // (undocumented)
+    readonly target: ResourceTarget;
+}
+
+// @public
+export type PermissionDecision = 'allow' | 'deny' | 'ask';
+
+// @public
+export type PermissionReasonCode = 'explicit_deny' | 'no_grant_default_deny' | 'policy_eval_error' | 'approval_required' | 'approval_missing_channel' | 'grant_valid' | 'approval_valid' | 'approval_baseline_mismatch' | 'approval_diff_mismatch' | 'approval_revoked' | 'approval_expired';
+
+// @public
+export interface PluginContribution {
+    // (undocumented)
+    readonly capabilities: readonly string[];
+    // (undocumented)
+    readonly contractVersion: string;
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly kind: ContributionKind;
+    // (undocumented)
+    readonly selectionMode?: SelectionMode;
+}
+
+// @public
+export interface PluginDependency {
+    // (undocumented)
+    readonly capability: string;
+    // (undocumented)
+    readonly guarantees?: readonly string[];
+    // (undocumented)
+    readonly minContractVersion?: string;
+}
+
+// @public
+export type PluginDurability = 'in-memory' | 'durable';
+
+// @public
+export interface PluginManifest {
+    // (undocumented)
+    readonly conflictsWith?: readonly string[];
+    // (undocumented)
+    readonly contributions: readonly PluginContribution[];
+    // (undocumented)
+    readonly declaredPermissions?: readonly string[];
+    // (undocumented)
+    readonly entry: string;
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly optional?: readonly PluginDependency[];
+    // (undocumented)
+    readonly orderConstraints?: readonly PluginOrderConstraint[];
+    // (undocumented)
+    readonly requires?: readonly PluginDependency[];
+    // (undocumented)
+    readonly runtime: PluginRuntime;
+    // (undocumented)
+    readonly schemaVersion: typeof CONTRACTS_SCHEMA_VERSION;
+    // (undocumented)
+    readonly stability?: PluginStability;
+    // (undocumented)
+    readonly version: string;
+}
+
+// @public
+export interface PluginOrderConstraint {
+    // (undocumented)
+    readonly after: string;
+    // (undocumented)
+    readonly before: string;
+}
+
+// @public
+export interface PluginRuntime {
+    // (undocumented)
+    readonly moduleFormat: 'esm';
+    // (undocumented)
+    readonly node: string;
+    // (undocumented)
+    readonly requiresDurability?: readonly PluginDurability[];
+}
+
+// @public
+export type PluginStability = 'S1' | 'S2';
+
+// @public
+export interface Principal {
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly kind: 'user' | 'service' | 'system';
+}
+
+// @public
+export interface ProtectedObligations {
+    // (undocumented)
+    readonly evidenceRefs: readonly string[];
+    // (undocumented)
+    readonly openToolCallIds: readonly string[];
+    // (undocumented)
+    readonly pendingApprovalIds: readonly string[];
+    // (undocumented)
+    readonly userConstraints: readonly UserConstraint[];
+}
+
+// @public
+export interface ResourceTarget {
+    // (undocumented)
+    readonly baselineRevision?: string;
+    // (undocumented)
+    readonly diffHash?: string;
+    // (undocumented)
+    readonly resourceId: string;
+    // (undocumented)
+    readonly rootId?: string;
+    // (undocumented)
+    readonly workspaceId: string;
+}
+
+// @public
+export type Run = (RunBase & {
+    readonly state: 'waiting';
+    readonly waitingReason: WaitingReason;
+}) | (RunBase & {
+    readonly state: TerminalRunState;
+    readonly terminalReason: TerminalReason;
+}) | (RunBase & {
+    readonly state: 'accepted' | 'queued' | 'running' | 'finalizing';
+});
+
+// @public
+export interface RunBase {
+    // (undocumented)
+    readonly agentDefinitionId: string;
+    // (undocumented)
+    readonly durability: RunDurability;
+    // (undocumented)
+    readonly entity: 'run';
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly sessionId: string;
+}
+
+// @public
+export type RunDurability = 'in-memory';
+
+// @public
+export type RunSnapshot = (RunSnapshotBase & {
+    readonly state: 'waiting';
+    readonly waitingReason: WaitingReason;
+}) | (RunSnapshotBase & {
+    readonly state: TerminalRunState;
+    readonly terminalReason: TerminalReason;
+}) | (RunSnapshotBase & {
+    readonly state: 'accepted' | 'queued' | 'running' | 'finalizing';
+});
+
+// @public
+export interface RunSnapshotBase {
+    // (undocumented)
+    readonly agentDefinitionId: string;
+    // (undocumented)
+    readonly bindingSnapshot: BindingSnapshot;
+    // (undocumented)
+    readonly durability: RunDurability;
+    // (undocumented)
+    readonly exportedAt: string;
+    // (undocumented)
+    readonly historyRevision: number;
+    // (undocumented)
+    readonly hostVersion: string;
+    // (undocumented)
+    readonly openToolCalls: readonly OpenToolCall[];
+    // (undocumented)
+    readonly operations: readonly OperationRecord[];
+    // (undocumented)
+    readonly pendingApprovals: readonly PendingApproval[];
+    // (undocumented)
+    readonly runId: string;
+    // (undocumented)
+    readonly schemaVersion: typeof CONTRACTS_SCHEMA_VERSION;
+    // (undocumented)
+    readonly sessionId: string;
+    // (undocumented)
+    readonly strategyState?: StrategyState;
+    // (undocumented)
+    readonly userConstraints: readonly UserConstraint[];
+    // (undocumented)
+    readonly workspaceBaseline?: WorkspaceBaseline;
+}
+
+// @public
+export type RunState = 'accepted' | 'queued' | 'running' | 'waiting' | 'finalizing' | 'completed' | 'failed' | 'cancelled';
+
+// @public
+export type SelectionMode = 'single' | 'multi' | 'pipeline';
+
+// @public
+export interface Session {
+    // (undocumented)
+    readonly entity: 'session';
+    // (undocumented)
+    readonly id: string;
+}
+
 export { StandardSchemaV1 }
+
+// @public
+export interface Step {
+    // (undocumented)
+    readonly entity: 'step';
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly runId: string;
+}
+
+// @public
+export interface StrategyState {
+    // (undocumented)
+    readonly formatVersion: string;
+    // (undocumented)
+    readonly owner: string;
+    // (undocumented)
+    readonly payload: Readonly<Record<string, unknown>>;
+}
+
+// @public
+export type TerminalReason = 'goal_satisfied' | 'model_length_limit' | 'model_content_filter' | 'user_cancelled' | 'timeout' | 'policy_denied' | 'missing_capability' | 'error' | 'pending_action_only';
+
+// @public
+export type TerminalRunState = 'completed' | 'failed' | 'cancelled';
+
+// @public
+export type ToolCallStatus = 'proposed' | 'awaiting_approval' | 'executing' | 'effect_unknown';
+
+// @public
+export interface UserConstraint {
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly sourceSeq: number;
+    // (undocumented)
+    readonly text: string;
+}
+
+// @public
+export type WaitingReason = 'approval_required' | 'user_input_required' | 'external_check_required' | 'other';
+
+// @public
+export interface WorkspaceBaseline {
+    // (undocumented)
+    readonly includesUncommitted?: boolean;
+    // (undocumented)
+    readonly revision: string;
+    // (undocumented)
+    readonly rootId?: string;
+    // (undocumented)
+    readonly workspaceId: string;
+}
 
 // (No @packageDocumentation comment for this package)
 

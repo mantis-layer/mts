@@ -9,7 +9,7 @@ import { PLUGIN_SDK_CONTRACT_VERSION } from '@agent-harness/plugin-sdk';
 export { PLUGIN_SDK_CONTRACT_VERSION }
 
 // @public
-export const PRESETS_SCHEMA_VERSION: "0.1.0";
+export const PRESETS_SCHEMA_VERSION: "1.0.0";
 
 // (No @packageDocumentation comment for this package)
 
